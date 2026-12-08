@@ -1,0 +1,47 @@
+{
+  "name": "findgel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Inventario doméstico ultrarrápido local-first en Cloudflare Workers + D1 y Svelte 5 PWA",
+  "license": "MIT",
+  "scripts": {
+    "dev:api": "wrangler dev --local --port 47878",
+    "dev:web": "vite",
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"pnpm run dev:api\" \"pnpm run dev:web\"",
+    "db:migrate:local": "wrangler d1 migrations apply findgel-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply findgel-db --remote",
+    "db:seed:local": "node scripts/seed-dev.mjs",
+    "db:unseed:local": "node scripts/seed-dev.mjs --clean",
+    "build:web": "vite build",
+    "build": "vite build && wrangler deploy --dry-run --outdir dist/worker",
+    "preview": "vite build && wrangler dev --local --port 47878",
+    "deploy": "vite build && wrangler deploy",
+    "check": "tsc --noEmit && svelte-check --tsconfig ./tsconfig.json",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@lucide/svelte": "^1.88.0",
+    "@simplewebauthn/server": "^13.1.2",
+    "hono": "^4.7.0",
+    "minisearch": "^7.1.1",
+    "svelte": "^5.25.0",
+    "webauthn-polyfills": "^0.1.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260301.0",
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "concurrently": "^9.1.2",
+    "prettier": "^3.10.2",
+    "prettier-plugin-svelte": "^4.2.0",
+    "svelte-check": "^4.1.4",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vite-plugin-pwa": "^0.21.1",
+    "vitest": "^3.1.0",
+    "wrangler": "^4.10.0"
+  }
+}

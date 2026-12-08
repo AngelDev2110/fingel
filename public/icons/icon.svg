@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#181715" />
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Clean geometric open box outline -->
+    <path d="M132 198 L256 130 L380 198 L380 330 L256 398 L132 330 Z" stroke="#f1efe9" stroke-width="24" />
+    <path d="M132 198 L256 266 L380 198" stroke="#f1efe9" stroke-width="24" />
+    <path d="M256 266 L256 398" stroke="#f1efe9" stroke-width="24" />
+    <!-- Single editorial cobalt locate mark -->
+    <circle cx="256" cy="198" r="24" fill="#1d4ed8" stroke="#f1efe9" stroke-width="10" />
+  </g>
+</svg>

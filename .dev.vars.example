@@ -1,0 +1,14 @@
+# Copia este archivo a .dev.vars para desarrollo local (nunca lo subas a Git).
+# En producción configúralos con:
+#   pnpm exec wrangler secret put SESSION_SECRET
+#   pnpm exec wrangler secret put OWNER_SECRET
+
+# Secreto HMAC para firmar cookies de sesión (mínimo 32 caracteres aleatorios)
+SESSION_SECRET=dev-session-secret-change-me-32-chars-minimum-1234
+
+# Clave maestra del dueño (para desbloquear primer dispositivo y registrar Passkeys)
+# Si se deja vacío en desarrollo local, el acceso local entra sin bloqueo.
+OWNER_SECRET=findgel-dev
+
+# Opcional: fija explícitamente el RP ID en producción (ej. findgel.tu-subdominio.workers.dev o tu dominio)
+# RP_ID=localhost
