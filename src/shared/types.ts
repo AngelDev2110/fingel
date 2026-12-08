@@ -146,6 +146,7 @@ export interface AuthStatus {
   hasPasskeys: boolean;
   ownerSecretConfigured: boolean;
   rpId: string;
+  activeSessions?: number;
 }
 
 export type MediaScope = 'items' | 'containers';

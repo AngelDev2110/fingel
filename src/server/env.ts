@@ -5,6 +5,7 @@ export interface Bindings {
   APP_NAME?: string;
   RP_NAME?: string;
   RP_ID?: string;
+  ALLOWED_ORIGINS?: string;
   SESSION_SECRET?: string;
   OWNER_SECRET?: string;
 }

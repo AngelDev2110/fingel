@@ -37,16 +37,36 @@ export async function getAuthStatus(): Promise<AuthStatus> {
   return data;
 }
 
-export async function unlockWithSecret(secret: string): Promise<boolean> {
-  const { ok } = await fetchJson<{ ok: boolean }>('/api/auth/unlock', {
-    method: 'POST',
-    body: JSON.stringify({ secret }),
-  });
-  return ok;
+export interface UnlockResult {
+  ok: boolean;
+  error?: string;
+  retryAfterSec?: number;
+}
+
+export async function unlockWithSecret(secret: string): Promise<UnlockResult> {
+  const { ok, data } = await fetchJson<{ ok?: boolean; error?: string; retryAfterSec?: number }>(
+    '/api/auth/unlock',
+    {
+      method: 'POST',
+      body: JSON.stringify({ secret }),
+    },
+  );
+  return {
+    ok,
+    error: data?.error,
+    retryAfterSec: typeof data?.retryAfterSec === 'number' ? data.retryAfterSec : undefined,
+  };
 }
 
 export async function logoutSession(): Promise<void> {
   await fetchJson('/api/auth/logout', { method: 'POST' });
+}
+
+export async function logoutAllSessions(): Promise<{ ok: boolean; revoked: number }> {
+  const { ok, data } = await fetchJson<{ ok?: boolean; revoked?: number }>('/api/auth/logout-all', {
+    method: 'POST',
+  });
+  return { ok, revoked: Number(data?.revoked ?? 0) };
 }
 
 export async function fetchSyncDelta(since: number): Promise<SyncResponse> {
@@ -95,11 +115,14 @@ export async function fetchPasskeys(): Promise<PasskeySummary[]> {
   return data.passkeys ?? [];
 }
 
-export async function removePasskey(id: string): Promise<boolean> {
-  const { ok } = await fetchJson(`/api/auth/passkeys/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  });
-  return ok;
+export async function removePasskey(id: string): Promise<{ ok: boolean; error?: string }> {
+  const { ok, data } = await fetchJson<{ ok?: boolean; error?: string }>(
+    `/api/auth/passkeys/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+  return { ok, error: data?.error };
 }
 
 // ---- Private Media (Cloudflare Workers KV same-origin authenticated upload & view) ----

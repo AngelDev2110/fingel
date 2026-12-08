@@ -10,5 +10,8 @@ SESSION_SECRET=dev-session-secret-change-me-32-chars-minimum-1234
 # Si se deja vacío en desarrollo local, el acceso local entra sin bloqueo.
 OWNER_SECRET=findgel-dev
 
-# Opcional: fija explícitamente el RP ID en producción (ej. findgel.tu-subdominio.workers.dev o tu dominio)
+# Opcional: fija explícitamente el RP ID en producción (ej. findgel.angeldlt.dev)
 # RP_ID=localhost
+
+# Opcional: lista blanca separada por comas de orígenes HTTPS permitidos para CSRF y WebAuthn
+# ALLOWED_ORIGINS=https://findgel.angeldlt.dev,https://findgel.findgel.workers.dev

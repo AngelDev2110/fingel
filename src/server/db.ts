@@ -1,3 +1,4 @@
+import { normalizeColorTone } from '../shared/colors';
 import { slugify } from '../shared/normalize';
 import { normalizeKeywordList, normalizeTag } from '../shared/presets';
 import type {
@@ -9,6 +10,26 @@ import type {
   SyncOp,
   SyncResponse,
 } from '../shared/types';
+import { logSecurityEvent } from './auth';
+import { normalizeMediaKey } from './media';
+
+export const MAX_OPS_BATCH = 250;
+export const MAX_IMPORT_RECORDS = 10_000;
+
+const D1_BATCH_CHUNK_SIZE = 80;
+const PROCESSED_OPS_RETENTION_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+
+const MAX_ID_LEN = 128;
+const MAX_NAME_LEN = 160;
+const MAX_DESC_LEN = 2000;
+const MAX_UNIT_LEN = 40;
+const MAX_ICON_LEN = 48;
+const MAX_TAGS = 25;
+const MAX_TAG_LEN = 40;
+const MAX_KEYWORDS = 40;
+const MAX_KEYWORD_LEN = 40;
+
+const FTS_RESERVED_OPERATORS = new Set(['AND', 'OR', 'NOT', 'NEAR']);
 
 interface ContainerRow {
   id: string;
@@ -50,6 +71,62 @@ interface CategoryRow {
   created_at: number;
   updated_at: number;
   deleted_at: number | null;
+}
+
+function sanitizeId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_ID_LEN) return null;
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) return null;
+  return trimmed;
+}
+
+function sanitizeOptionalId(raw: unknown): string | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  return sanitizeId(raw);
+}
+
+function sanitizeText(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/\0/g, '').trim().slice(0, maxLen);
+}
+
+function sanitizeTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const unique = new Set<string>();
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue;
+    const cleaned = normalizeTag(entry).slice(0, MAX_TAG_LEN);
+    if (cleaned) {
+      unique.add(cleaned);
+      if (unique.size >= MAX_TAGS) break;
+    }
+  }
+  return [...unique];
+}
+
+function sanitizeKeywords(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return normalizeKeywordList(
+    raw
+      .filter((entry): entry is string => typeof entry === 'string')
+      .map((entry) => entry.slice(0, MAX_KEYWORD_LEN)),
+  ).slice(0, MAX_KEYWORDS);
+}
+
+function sanitizeTimestamp(raw: unknown, fallback: number): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  return Math.floor(num);
+}
+
+async function runBatchChunks(db: D1Database, statements: D1PreparedStatement[]): Promise<void> {
+  for (let i = 0; i < statements.length; i += D1_BATCH_CHUNK_SIZE) {
+    const chunk = statements.slice(i, i + D1_BATCH_CHUNK_SIZE);
+    if (chunk.length > 0) {
+      await db.batch(chunk);
+    }
+  }
 }
 
 function mapContainer(row: ContainerRow): Container {
@@ -155,34 +232,34 @@ export async function getSyncDelta(db: D1Database, since: number): Promise<SyncR
   const serverTime = Date.now();
   const fullSync = !Number.isFinite(since) || since <= 0;
 
-  const containersResult = fullSync
-    ? await db
-        .prepare('SELECT * FROM containers WHERE deleted_at IS NULL ORDER BY updated_at ASC')
-        .all<ContainerRow>()
-    : await db
-        .prepare('SELECT * FROM containers WHERE updated_at > ?1 ORDER BY updated_at ASC')
-        .bind(since)
-        .all<ContainerRow>();
-
-  const itemsResult = fullSync
-    ? await db
-        .prepare('SELECT * FROM items WHERE deleted_at IS NULL ORDER BY updated_at ASC')
-        .all<ItemRow>()
-    : await db
-        .prepare('SELECT * FROM items WHERE updated_at > ?1 ORDER BY updated_at ASC')
-        .bind(since)
-        .all<ItemRow>();
-
-  const categoriesResult = fullSync
-    ? await db
-        .prepare(
-          'SELECT * FROM categories WHERE deleted_at IS NULL ORDER BY sort_order ASC, name ASC',
-        )
-        .all<CategoryRow>()
-    : await db
-        .prepare('SELECT * FROM categories WHERE updated_at > ?1 ORDER BY updated_at ASC')
-        .bind(since)
-        .all<CategoryRow>();
+  const [containersResult, itemsResult, categoriesResult] = await Promise.all([
+    fullSync
+      ? db
+          .prepare('SELECT * FROM containers WHERE deleted_at IS NULL ORDER BY updated_at ASC')
+          .all<ContainerRow>()
+      : db
+          .prepare('SELECT * FROM containers WHERE updated_at > ?1 ORDER BY updated_at ASC')
+          .bind(since)
+          .all<ContainerRow>(),
+    fullSync
+      ? db
+          .prepare('SELECT * FROM items WHERE deleted_at IS NULL ORDER BY updated_at ASC')
+          .all<ItemRow>()
+      : db
+          .prepare('SELECT * FROM items WHERE updated_at > ?1 ORDER BY updated_at ASC')
+          .bind(since)
+          .all<ItemRow>(),
+    fullSync
+      ? db
+          .prepare(
+            'SELECT * FROM categories WHERE deleted_at IS NULL ORDER BY sort_order ASC, name ASC',
+          )
+          .all<CategoryRow>()
+      : db
+          .prepare('SELECT * FROM categories WHERE updated_at > ?1 ORDER BY updated_at ASC')
+          .bind(since)
+          .all<CategoryRow>(),
+  ]);
 
   return {
     serverTime,
@@ -198,18 +275,28 @@ export async function applyOpsBatch(db: D1Database, ops: SyncOp[]): Promise<OpsB
   const skipped: string[] = [];
   const rejected: Array<{ opId: string; reason: string }> = [];
 
-  for (const op of ops) {
-    if (!op || typeof op.opId !== 'string' || !op.opId) {
+  const boundedOps = ops.slice(0, MAX_OPS_BATCH);
+  if (boundedOps.length > 0) {
+    // Prune processed_ops older than 30 days opportunistically
+    await db
+      .prepare('DELETE FROM processed_ops WHERE applied_at < ?1')
+      .bind(Date.now() - PROCESSED_OPS_RETENTION_MS)
+      .run();
+  }
+
+  for (const op of boundedOps) {
+    const opId = sanitizeId(op?.opId);
+    if (!op || !opId) {
       continue;
     }
 
     const existing = await db
       .prepare('SELECT op_id FROM processed_ops WHERE op_id = ?1')
-      .bind(op.opId)
+      .bind(opId)
       .first<{ op_id: string }>();
 
     if (existing) {
-      skipped.push(op.opId);
+      skipped.push(opId);
       continue;
     }
 
@@ -219,16 +306,22 @@ export async function applyOpsBatch(db: D1Database, ops: SyncOp[]): Promise<OpsB
       switch (op.type) {
         case 'container.upsert': {
           const c = op.payload;
-          if (!c.id || !c.name.trim()) {
-            rejected.push({ opId: op.opId, reason: 'INVALID_CONTAINER' });
+          const id = sanitizeId(c?.id);
+          const name = sanitizeText(c?.name, MAX_NAME_LEN);
+          const parentId = sanitizeOptionalId(c?.parentId);
+          if (!id || !name) {
+            rejected.push({ opId, reason: 'INVALID_CONTAINER' });
             continue;
           }
-          if (await wouldCreateCycleSql(db, c.id, c.parentId)) {
-            rejected.push({ opId: op.opId, reason: 'CYCLE_DETECTED' });
+          if (await wouldCreateCycleSql(db, id, parentId)) {
+            rejected.push({ opId, reason: 'CYCLE_DETECTED' });
             continue;
           }
-          const ts = Math.max(c.updatedAt || now, now);
-          const slug = c.slug?.trim() ? slugify(c.slug) : slugify(c.name);
+          const ts = Math.max(sanitizeTimestamp(c.updatedAt, now), now);
+          const slugSource = sanitizeText(c.slug, MAX_NAME_LEN);
+          const slug = slugSource ? slugify(slugSource) : slugify(name);
+          const color = normalizeColorTone(c.color) ?? '';
+          const imageKey = normalizeMediaKey(c.imageKey);
           await db
             .prepare(
               `INSERT INTO containers (id, parent_id, name, slug, description, icon, color, image_key, created_at, updated_at, deleted_at)
@@ -246,29 +339,34 @@ export async function applyOpsBatch(db: D1Database, ops: SyncOp[]): Promise<OpsB
                WHERE excluded.updated_at >= containers.updated_at`,
             )
             .bind(
-              c.id,
-              c.parentId,
-              c.name.trim(),
+              id,
+              parentId,
+              name,
               slug,
-              c.description ?? '',
-              c.icon ?? '',
-              c.color ?? '',
-              c.imageKey ?? null,
-              c.createdAt || ts,
+              sanitizeText(c.description, MAX_DESC_LEN),
+              sanitizeText(c.icon, MAX_ICON_LEN),
+              color,
+              imageKey,
+              sanitizeTimestamp(c.createdAt, ts),
               ts,
-              c.deletedAt ?? null,
+              c.deletedAt ? sanitizeTimestamp(c.deletedAt, ts) : null,
             )
             .run();
           break;
         }
 
         case 'container.move': {
-          const { id, parentId, updatedAt } = op.payload;
-          if (await wouldCreateCycleSql(db, id, parentId)) {
-            rejected.push({ opId: op.opId, reason: 'CYCLE_DETECTED' });
+          const id = sanitizeId(op.payload?.id);
+          const parentId = sanitizeOptionalId(op.payload?.parentId);
+          if (!id) {
+            rejected.push({ opId, reason: 'INVALID_CONTAINER' });
             continue;
           }
-          const ts = Math.max(updatedAt || now, now);
+          if (await wouldCreateCycleSql(db, id, parentId)) {
+            rejected.push({ opId, reason: 'CYCLE_DETECTED' });
+            continue;
+          }
+          const ts = Math.max(sanitizeTimestamp(op.payload?.updatedAt, now), now);
           await db
             .prepare(
               `UPDATE containers
@@ -281,103 +379,105 @@ export async function applyOpsBatch(db: D1Database, ops: SyncOp[]): Promise<OpsB
         }
 
         case 'container.delete': {
-          const { id, deletedAt, strategy } = op.payload;
-          const ts = Math.max(deletedAt || now, now);
+          const id = sanitizeId(op.payload?.id);
+          if (!id) {
+            rejected.push({ opId, reason: 'INVALID_CONTAINER' });
+            continue;
+          }
+          const strategy = op.payload?.strategy === 'cascade' ? 'cascade' : 'reparent';
+          const ts = Math.max(sanitizeTimestamp(op.payload?.deletedAt, now), now);
           const target = await db
             .prepare('SELECT parent_id FROM containers WHERE id = ?1')
             .bind(id)
             .first<{ parent_id: string | null }>();
 
           if (strategy === 'cascade') {
-            await db
-              .prepare(
-                `WITH RECURSIVE subtree(id, depth) AS (
-                   SELECT id, 0 FROM containers WHERE id = ?1
-                   UNION ALL
-                   SELECT c.id, s.depth + 1
-                   FROM containers c
-                   INNER JOIN subtree s ON c.parent_id = s.id
-                   WHERE s.depth < 64
-                 )
-                 UPDATE items
-                 SET deleted_at = ?2, updated_at = ?2
-                 WHERE container_id IN (SELECT id FROM subtree) AND deleted_at IS NULL`,
-              )
-              .bind(id, ts)
-              .run();
-
-            await db
-              .prepare(
-                `WITH RECURSIVE subtree(id, depth) AS (
-                   SELECT id, 0 FROM containers WHERE id = ?1
-                   UNION ALL
-                   SELECT c.id, s.depth + 1
-                   FROM containers c
-                   INNER JOIN subtree s ON c.parent_id = s.id
-                   WHERE s.depth < 64
-                 )
-                 UPDATE categories
-                 SET default_container_id = NULL, updated_at = ?2
-                 WHERE default_container_id IN (SELECT id FROM subtree) AND deleted_at IS NULL`,
-              )
-              .bind(id, ts)
-              .run();
-
-            await db
-              .prepare(
-                `WITH RECURSIVE subtree(id, depth) AS (
-                   SELECT id, 0 FROM containers WHERE id = ?1
-                   UNION ALL
-                   SELECT c.id, s.depth + 1
-                   FROM containers c
-                   INNER JOIN subtree s ON c.parent_id = s.id
-                   WHERE s.depth < 64
-                 )
-                 UPDATE containers
-                 SET deleted_at = ?2, updated_at = ?2
-                 WHERE id IN (SELECT id FROM subtree) AND deleted_at IS NULL`,
-              )
-              .bind(id, ts)
-              .run();
+            await db.batch([
+              db
+                .prepare(
+                  `WITH RECURSIVE subtree(id, depth) AS (
+                     SELECT id, 0 FROM containers WHERE id = ?1
+                     UNION ALL
+                     SELECT c.id, s.depth + 1
+                     FROM containers c
+                     INNER JOIN subtree s ON c.parent_id = s.id
+                     WHERE s.depth < 64
+                   )
+                   UPDATE items
+                   SET deleted_at = ?2, updated_at = ?2
+                   WHERE container_id IN (SELECT id FROM subtree) AND deleted_at IS NULL`,
+                )
+                .bind(id, ts),
+              db
+                .prepare(
+                  `WITH RECURSIVE subtree(id, depth) AS (
+                     SELECT id, 0 FROM containers WHERE id = ?1
+                     UNION ALL
+                     SELECT c.id, s.depth + 1
+                     FROM containers c
+                     INNER JOIN subtree s ON c.parent_id = s.id
+                     WHERE s.depth < 64
+                   )
+                   UPDATE categories
+                   SET default_container_id = NULL, updated_at = ?2
+                   WHERE default_container_id IN (SELECT id FROM subtree) AND deleted_at IS NULL`,
+                )
+                .bind(id, ts),
+              db
+                .prepare(
+                  `WITH RECURSIVE subtree(id, depth) AS (
+                     SELECT id, 0 FROM containers WHERE id = ?1
+                     UNION ALL
+                     SELECT c.id, s.depth + 1
+                     FROM containers c
+                     INNER JOIN subtree s ON c.parent_id = s.id
+                     WHERE s.depth < 64
+                   )
+                   UPDATE containers
+                   SET deleted_at = ?2, updated_at = ?2
+                   WHERE id IN (SELECT id FROM subtree) AND deleted_at IS NULL`,
+                )
+                .bind(id, ts),
+            ]);
           } else {
             const fallbackParent = target?.parent_id ?? null;
-            await db
-              .prepare(
-                'UPDATE containers SET parent_id = ?1, updated_at = ?2 WHERE parent_id = ?3 AND deleted_at IS NULL',
-              )
-              .bind(fallbackParent, ts, id)
-              .run();
-            await db
-              .prepare(
-                'UPDATE items SET container_id = ?1, updated_at = ?2 WHERE container_id = ?3 AND deleted_at IS NULL',
-              )
-              .bind(fallbackParent, ts, id)
-              .run();
-            await db
-              .prepare(
-                'UPDATE categories SET default_container_id = NULL, updated_at = ?1 WHERE default_container_id = ?2 AND deleted_at IS NULL',
-              )
-              .bind(ts, id)
-              .run();
-            await db
-              .prepare('UPDATE containers SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2')
-              .bind(ts, id)
-              .run();
+            await db.batch([
+              db
+                .prepare(
+                  'UPDATE containers SET parent_id = ?1, updated_at = ?2 WHERE parent_id = ?3 AND deleted_at IS NULL',
+                )
+                .bind(fallbackParent, ts, id),
+              db
+                .prepare(
+                  'UPDATE items SET container_id = ?1, updated_at = ?2 WHERE container_id = ?3 AND deleted_at IS NULL',
+                )
+                .bind(fallbackParent, ts, id),
+              db
+                .prepare(
+                  'UPDATE categories SET default_container_id = NULL, updated_at = ?1 WHERE default_container_id = ?2 AND deleted_at IS NULL',
+                )
+                .bind(ts, id),
+              db
+                .prepare('UPDATE containers SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2')
+                .bind(ts, id),
+            ]);
           }
           break;
         }
 
         case 'item.upsert': {
           const item = op.payload;
-          if (!item.id || !item.name.trim()) {
-            rejected.push({ opId: op.opId, reason: 'INVALID_ITEM' });
+          const id = sanitizeId(item?.id);
+          const name = sanitizeText(item?.name, MAX_NAME_LEN);
+          const containerId = sanitizeOptionalId(item?.containerId);
+          if (!id || !name) {
+            rejected.push({ opId, reason: 'INVALID_ITEM' });
             continue;
           }
-          const ts = Math.max(item.updatedAt || now, now);
-          const cleanTags = Array.isArray(item.tags)
-            ? item.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean)
-            : [];
-          const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+          const ts = Math.max(sanitizeTimestamp(item.updatedAt, now), now);
+          const cleanTags = sanitizeTags(item.tags);
+          const qty = Math.min(1_000_000, Math.max(0, Math.floor(Number(item.quantity) || 0)));
+          const imageKey = normalizeMediaKey(item.imageKey);
           await db
             .prepare(
               `INSERT INTO items (id, container_id, name, quantity, unit, description, tags_json, tags_text, image_key, created_at, updated_at, deleted_at)
@@ -396,26 +496,31 @@ export async function applyOpsBatch(db: D1Database, ops: SyncOp[]): Promise<OpsB
                WHERE excluded.updated_at >= items.updated_at`,
             )
             .bind(
-              item.id,
-              item.containerId,
-              item.name.trim(),
+              id,
+              containerId,
+              name,
               qty,
-              item.unit ?? '',
-              item.description ?? '',
+              sanitizeText(item.unit, MAX_UNIT_LEN),
+              sanitizeText(item.description, MAX_DESC_LEN),
               JSON.stringify(cleanTags),
               cleanTags.join(' '),
-              item.imageKey ?? null,
-              item.createdAt || ts,
+              imageKey,
+              sanitizeTimestamp(item.createdAt, ts),
               ts,
-              item.deletedAt ?? null,
+              item.deletedAt ? sanitizeTimestamp(item.deletedAt, ts) : null,
             )
             .run();
           break;
         }
 
         case 'item.move': {
-          const { id, containerId, updatedAt } = op.payload;
-          const ts = Math.max(updatedAt || now, now);
+          const id = sanitizeId(op.payload?.id);
+          const containerId = sanitizeOptionalId(op.payload?.containerId);
+          if (!id) {
+            rejected.push({ opId, reason: 'INVALID_ITEM' });
+            continue;
+          }
+          const ts = Math.max(sanitizeTimestamp(op.payload?.updatedAt, now), now);
           await db
             .prepare(
               'UPDATE items SET container_id = ?1, updated_at = ?2 WHERE id = ?3 AND updated_at <= ?2',
@@ -426,9 +531,16 @@ export async function applyOpsBatch(db: D1Database, ops: SyncOp[]): Promise<OpsB
         }
 
         case 'item.quantity': {
-          const { id, quantity, updatedAt } = op.payload;
-          const ts = Math.max(updatedAt || now, now);
-          const qty = Math.max(0, Math.floor(Number(quantity) || 0));
+          const id = sanitizeId(op.payload?.id);
+          if (!id) {
+            rejected.push({ opId, reason: 'INVALID_ITEM' });
+            continue;
+          }
+          const ts = Math.max(sanitizeTimestamp(op.payload?.updatedAt, now), now);
+          const qty = Math.min(
+            1_000_000,
+            Math.max(0, Math.floor(Number(op.payload?.quantity) || 0)),
+          );
           await db
             .prepare(
               'UPDATE items SET quantity = ?1, updated_at = ?2 WHERE id = ?3 AND updated_at <= ?2',
@@ -439,8 +551,12 @@ export async function applyOpsBatch(db: D1Database, ops: SyncOp[]): Promise<OpsB
         }
 
         case 'item.delete': {
-          const { id, deletedAt } = op.payload;
-          const ts = Math.max(deletedAt || now, now);
+          const id = sanitizeId(op.payload?.id);
+          if (!id) {
+            rejected.push({ opId, reason: 'INVALID_ITEM' });
+            continue;
+          }
+          const ts = Math.max(sanitizeTimestamp(op.payload?.deletedAt, now), now);
           await db
             .prepare('UPDATE items SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2')
             .bind(ts, id)
@@ -450,14 +566,20 @@ export async function applyOpsBatch(db: D1Database, ops: SyncOp[]): Promise<OpsB
 
         case 'category.upsert': {
           const cat = op.payload;
-          if (!cat.id || !cat.name.trim()) {
-            rejected.push({ opId: op.opId, reason: 'INVALID_CATEGORY' });
+          const id = sanitizeId(cat?.id);
+          const name = sanitizeText(cat?.name, MAX_NAME_LEN);
+          const defaultContainerId = sanitizeOptionalId(cat?.defaultContainerId);
+          if (!id || !name) {
+            rejected.push({ opId, reason: 'INVALID_CATEGORY' });
             continue;
           }
-          const ts = Math.max(cat.updatedAt || now, now);
-          const cleanTags = [...new Set((cat.defaultTags ?? []).map(normalizeTag).filter(Boolean))];
-          const cleanKeywords = normalizeKeywordList(cat.keywords ?? []);
-          const sortOrder = Math.floor(Number(cat.sortOrder) || 0);
+          const ts = Math.max(sanitizeTimestamp(cat.updatedAt, now), now);
+          const cleanTags = sanitizeTags(cat.defaultTags);
+          const cleanKeywords = sanitizeKeywords(cat.keywords);
+          const sortOrder = Math.min(
+            100_000,
+            Math.max(-100_000, Math.floor(Number(cat.sortOrder) || 0)),
+          );
           await db
             .prepare(
               `INSERT INTO categories (
@@ -477,41 +599,51 @@ export async function applyOpsBatch(db: D1Database, ops: SyncOp[]): Promise<OpsB
                WHERE excluded.updated_at >= categories.updated_at`,
             )
             .bind(
-              cat.id,
-              cat.name.trim(),
-              cat.icon?.trim() || 'tag',
-              cat.defaultContainerId ?? null,
+              id,
+              name,
+              sanitizeText(cat.icon, MAX_ICON_LEN) || 'tag',
+              defaultContainerId,
               JSON.stringify(cleanTags),
               JSON.stringify(cleanKeywords),
               sortOrder,
-              cat.createdAt || ts,
+              sanitizeTimestamp(cat.createdAt, ts),
               ts,
-              cat.deletedAt ?? null,
+              cat.deletedAt ? sanitizeTimestamp(cat.deletedAt, ts) : null,
             )
             .run();
           break;
         }
 
         case 'category.delete': {
-          const { id, deletedAt } = op.payload;
-          const ts = Math.max(deletedAt || now, now);
+          const id = sanitizeId(op.payload?.id);
+          if (!id) {
+            rejected.push({ opId, reason: 'INVALID_CATEGORY' });
+            continue;
+          }
+          const ts = Math.max(sanitizeTimestamp(op.payload?.deletedAt, now), now);
           await db
             .prepare('UPDATE categories SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2')
             .bind(ts, id)
             .run();
           break;
         }
+
+        default: {
+          rejected.push({ opId, reason: 'UNKNOWN_OP_TYPE' });
+          continue;
+        }
       }
 
       await db
         .prepare('INSERT OR IGNORE INTO processed_ops (op_id, applied_at) VALUES (?1, ?2)')
-        .bind(op.opId, now)
+        .bind(opId, now)
         .run();
-      applied.push(op.opId);
-    } catch (err) {
+      applied.push(opId);
+    } catch {
+      logSecurityEvent('ops_apply_failed', { opType: String(op.type) });
       rejected.push({
-        opId: op.opId,
-        reason: err instanceof Error ? err.message : 'APPLY_FAILED',
+        opId,
+        reason: 'APPLY_FAILED',
       });
     }
   }
@@ -526,6 +658,7 @@ export async function applyOpsBatch(db: D1Database, ops: SyncOp[]): Promise<OpsB
 
 /**
  * Server-side FTS5 accent-insensitive search for external/API/large-dataset queries.
+ * Strips FTS5 syntax characters and handles syntax edge cases gracefully.
  */
 export async function searchItemsFts(
   db: D1Database,
@@ -533,27 +666,33 @@ export async function searchItemsFts(
   limit = 50,
 ): Promise<Item[]> {
   const tokens = rawQuery
+    .slice(0, 200)
     .trim()
     .split(/\s+/)
-    .map((t) => t.replace(/["'*:^()]/g, '').trim())
-    .filter(Boolean);
+    .map((t) => t.replace(/["'*:^(){}\[\]\\+-]/g, '').trim())
+    .filter((t) => t.length > 0 && !FTS_RESERVED_OPERATORS.has(t.toUpperCase()))
+    .slice(0, 8);
 
   if (tokens.length === 0) return [];
 
   const matchExpr = tokens.map((t) => `"${t}"*`).join(' AND ');
-  const rows = await db
-    .prepare(
-      `SELECT i.*
-       FROM items i
-       INNER JOIN items_fts f ON f.rowid = i.rowid
-       WHERE items_fts MATCH ?1 AND i.deleted_at IS NULL
-       ORDER BY rank
-       LIMIT ?2`,
-    )
-    .bind(matchExpr, Math.min(Math.max(limit, 1), 200))
-    .all<ItemRow>();
+  try {
+    const rows = await db
+      .prepare(
+        `SELECT i.*
+         FROM items i
+         INNER JOIN items_fts f ON f.rowid = i.rowid
+         WHERE items_fts MATCH ?1 AND i.deleted_at IS NULL
+         ORDER BY rank
+         LIMIT ?2`,
+      )
+      .bind(matchExpr, Math.min(Math.max(limit, 1), 200))
+      .all<ItemRow>();
 
-  return (rows.results ?? []).map(mapItem);
+    return (rows.results ?? []).map(mapItem);
+  } catch {
+    return [];
+  }
 }
 
 export async function exportAll(db: D1Database): Promise<ExportBundle> {
@@ -588,122 +727,161 @@ export async function importBundle(
   let containersImported = 0;
   let itemsImported = 0;
 
-  // Insert containers first without parent_id to satisfy FK constraints regardless of array order,
-  // then link parent_id in a second pass after verifying no cycles.
+  // Collect existing container IDs so FK references never fail mid-import
+  const existingContainersRes = await db.prepare('SELECT id FROM containers').all<{ id: string }>();
+  const validContainerIds = new Set<string>(
+    (existingContainersRes.results ?? []).map((row) => row.id),
+  );
+
+  // Pass 1: upsert containers without parent_id in D1 batches
+  const containerInsertStmts: D1PreparedStatement[] = [];
+  const pendingParents: Array<{ id: string; parentId: string }> = [];
+
   for (const c of bundle.containers ?? []) {
-    if (!c?.id || !c?.name?.trim()) continue;
-    await db
-      .prepare(
-        `INSERT INTO containers (id, parent_id, name, slug, description, icon, color, image_key, created_at, updated_at, deleted_at)
-         VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL)
-         ON CONFLICT(id) DO UPDATE SET
-           name = excluded.name,
-           slug = excluded.slug,
-           description = excluded.description,
-           icon = excluded.icon,
-           color = excluded.color,
-           image_key = excluded.image_key,
-           updated_at = excluded.updated_at,
-           deleted_at = NULL`,
-      )
-      .bind(
-        c.id,
-        c.name.trim(),
-        c.slug?.trim() ? slugify(c.slug) : slugify(c.name),
-        c.description ?? '',
-        c.icon ?? '',
-        c.color ?? '',
-        c.imageKey ?? null,
-        c.createdAt || now,
-        now,
-      )
-      .run();
+    const id = sanitizeId(c?.id);
+    const name = sanitizeText(c?.name, MAX_NAME_LEN);
+    if (!id || !name) continue;
+    const slugSource = sanitizeText(c.slug, MAX_NAME_LEN);
+    const slug = slugSource ? slugify(slugSource) : slugify(name);
+
+    validContainerIds.add(id);
+    containerInsertStmts.push(
+      db
+        .prepare(
+          `INSERT INTO containers (id, parent_id, name, slug, description, icon, color, image_key, created_at, updated_at, deleted_at)
+           VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL)
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             slug = excluded.slug,
+             description = excluded.description,
+             icon = excluded.icon,
+             color = excluded.color,
+             image_key = excluded.image_key,
+             updated_at = excluded.updated_at,
+             deleted_at = NULL`,
+        )
+        .bind(
+          id,
+          name,
+          slug,
+          sanitizeText(c.description, MAX_DESC_LEN),
+          sanitizeText(c.icon, MAX_ICON_LEN),
+          normalizeColorTone(c.color) ?? '',
+          normalizeMediaKey(c.imageKey),
+          sanitizeTimestamp(c.createdAt, now),
+          now,
+        ),
+    );
+    const parentId = sanitizeOptionalId(c.parentId);
+    if (parentId) {
+      pendingParents.push({ id, parentId });
+    }
     containersImported += 1;
   }
 
-  for (const c of bundle.containers ?? []) {
-    if (!c?.id || !c.parentId) continue;
-    if (await wouldCreateCycleSql(db, c.id, c.parentId)) continue;
+  await runBatchChunks(db, containerInsertStmts);
+
+  // Pass 2: link parent_id after cycle verification
+  for (const link of pendingParents) {
+    if (!validContainerIds.has(link.parentId)) continue;
+    if (await wouldCreateCycleSql(db, link.id, link.parentId)) continue;
     await db
       .prepare('UPDATE containers SET parent_id = ?1, updated_at = ?2 WHERE id = ?3')
-      .bind(c.parentId, now, c.id)
+      .bind(link.parentId, now, link.id)
       .run();
   }
 
+  // Pass 3: upsert items in D1 batches with validated FK references
+  const itemStmts: D1PreparedStatement[] = [];
   for (const item of bundle.items ?? []) {
-    if (!item?.id || !item?.name?.trim()) continue;
-    const cleanTags = Array.isArray(item.tags)
-      ? item.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean)
-      : [];
-    const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
-    await db
-      .prepare(
-        `INSERT INTO items (id, container_id, name, quantity, unit, description, tags_json, tags_text, image_key, created_at, updated_at, deleted_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL)
-         ON CONFLICT(id) DO UPDATE SET
-           container_id = excluded.container_id,
-           name = excluded.name,
-           quantity = excluded.quantity,
-           unit = excluded.unit,
-           description = excluded.description,
-           tags_json = excluded.tags_json,
-           tags_text = excluded.tags_text,
-           image_key = excluded.image_key,
-           updated_at = excluded.updated_at,
-           deleted_at = NULL`,
-      )
-      .bind(
-        item.id,
-        item.containerId ?? null,
-        item.name.trim(),
-        qty,
-        item.unit ?? '',
-        item.description ?? '',
-        JSON.stringify(cleanTags),
-        cleanTags.join(' '),
-        item.imageKey ?? null,
-        item.createdAt || now,
-        now,
-      )
-      .run();
+    const id = sanitizeId(item?.id);
+    const name = sanitizeText(item?.name, MAX_NAME_LEN);
+    if (!id || !name) continue;
+    const rawContainerId = sanitizeOptionalId(item.containerId);
+    const safeContainerId =
+      rawContainerId && validContainerIds.has(rawContainerId) ? rawContainerId : null;
+    const cleanTags = sanitizeTags(item.tags);
+    const qty = Math.min(1_000_000, Math.max(0, Math.floor(Number(item.quantity) || 0)));
+
+    itemStmts.push(
+      db
+        .prepare(
+          `INSERT INTO items (id, container_id, name, quantity, unit, description, tags_json, tags_text, image_key, created_at, updated_at, deleted_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL)
+           ON CONFLICT(id) DO UPDATE SET
+             container_id = excluded.container_id,
+             name = excluded.name,
+             quantity = excluded.quantity,
+             unit = excluded.unit,
+             description = excluded.description,
+             tags_json = excluded.tags_json,
+             tags_text = excluded.tags_text,
+             image_key = excluded.image_key,
+             updated_at = excluded.updated_at,
+             deleted_at = NULL`,
+        )
+        .bind(
+          id,
+          safeContainerId,
+          name,
+          qty,
+          sanitizeText(item.unit, MAX_UNIT_LEN),
+          sanitizeText(item.description, MAX_DESC_LEN),
+          JSON.stringify(cleanTags),
+          cleanTags.join(' '),
+          normalizeMediaKey(item.imageKey),
+          sanitizeTimestamp(item.createdAt, now),
+          now,
+        ),
+    );
     itemsImported += 1;
   }
+  await runBatchChunks(db, itemStmts);
 
+  // Pass 4: upsert categories in D1 batches with validated default_container_id
+  const categoryStmts: D1PreparedStatement[] = [];
   for (const cat of bundle.categories ?? []) {
-    if (!cat?.id || !cat?.name?.trim()) continue;
-    const cleanTags = [...new Set((cat.defaultTags ?? []).map(normalizeTag).filter(Boolean))];
-    const cleanKeywords = normalizeKeywordList(cat.keywords ?? []);
-    const sortOrder = Math.floor(Number(cat.sortOrder) || 0);
-    await db
-      .prepare(
-        `INSERT INTO categories (
-           id, name, icon, default_container_id, default_tags_json, keywords_json,
-           sort_order, created_at, updated_at, deleted_at
-         )
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL)
-         ON CONFLICT(id) DO UPDATE SET
-           name = excluded.name,
-           icon = excluded.icon,
-           default_container_id = excluded.default_container_id,
-           default_tags_json = excluded.default_tags_json,
-           keywords_json = excluded.keywords_json,
-           sort_order = excluded.sort_order,
-           updated_at = excluded.updated_at,
-           deleted_at = NULL`,
-      )
-      .bind(
-        cat.id,
-        cat.name.trim(),
-        cat.icon?.trim() || 'tag',
-        cat.defaultContainerId ?? null,
-        JSON.stringify(cleanTags),
-        JSON.stringify(cleanKeywords),
-        sortOrder,
-        cat.createdAt || now,
-        now,
-      )
-      .run();
+    const id = sanitizeId(cat?.id);
+    const name = sanitizeText(cat?.name, MAX_NAME_LEN);
+    if (!id || !name) continue;
+    const rawDefaultId = sanitizeOptionalId(cat.defaultContainerId);
+    const safeDefaultId = rawDefaultId && validContainerIds.has(rawDefaultId) ? rawDefaultId : null;
+    const cleanTags = sanitizeTags(cat.defaultTags);
+    const cleanKeywords = sanitizeKeywords(cat.keywords);
+    const sortOrder = Math.min(100_000, Math.max(-100_000, Math.floor(Number(cat.sortOrder) || 0)));
+
+    categoryStmts.push(
+      db
+        .prepare(
+          `INSERT INTO categories (
+             id, name, icon, default_container_id, default_tags_json, keywords_json,
+             sort_order, created_at, updated_at, deleted_at
+           )
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL)
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             icon = excluded.icon,
+             default_container_id = excluded.default_container_id,
+             default_tags_json = excluded.default_tags_json,
+             keywords_json = excluded.keywords_json,
+             sort_order = excluded.sort_order,
+             updated_at = excluded.updated_at,
+             deleted_at = NULL`,
+        )
+        .bind(
+          id,
+          name,
+          sanitizeText(cat.icon, MAX_ICON_LEN) || 'tag',
+          safeDefaultId,
+          JSON.stringify(cleanTags),
+          JSON.stringify(cleanKeywords),
+          sortOrder,
+          sanitizeTimestamp(cat.createdAt, now),
+          now,
+        ),
+    );
   }
+  await runBatchChunks(db, categoryStmts);
 
   return { containersImported, itemsImported };
 }
