@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.wrangler/
+.svelte-kit/
+coverage/
+pnpm-lock.yaml
+.agent/
+.agents/
+.impeccable/
+public/
