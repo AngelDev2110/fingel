@@ -1,7 +1,8 @@
 <script lang="ts">
-  import type { PasskeySummary } from '../../shared/types';
+  import type { ExportBundle, PasskeySummary } from '../../shared/types';
   import {
     fetchPasskeys,
+    getAuthStatus,
     getPasskeySupport,
     registerPasskeyNative,
     removePasskey,
@@ -26,12 +27,24 @@
   let showPasskeySkeleton = $state(false);
   let registeringPasskey = $state(false);
   let revokingId = $state<string | null>(null);
+  let confirmRevokeId = $state<string | null>(null);
   let exporting = $state(false);
   let importing = $state(false);
+  let pendingImport = $state<{
+    fileName: string;
+    bundle: ExportBundle;
+    containers: number;
+    items: number;
+    categories: number;
+  } | null>(null);
   let manualSyncing = $state(false);
   let loggingOut = $state(false);
+  let loggingOutAll = $state(false);
+  let confirmLogoutMode = $state<'single' | 'all' | null>(null);
   let statusMsg = $state('');
   let statusIsError = $state(false);
+  let backupStatusMsg = $state('');
+  let backupStatusIsError = $state(false);
 
   let passkeySkTimer: ReturnType<typeof setTimeout> | null = null;
   const showIosTip = isIosNonStandalone();
@@ -67,8 +80,15 @@
       passkeySupported =
         support.supported && (support.platformAuthenticator || support.conditionalGet);
       if (store.authStatus?.authenticated) {
-        const [list] = await Promise.all([fetchPasskeys(), store.refreshMediaStatus()]);
+        const [list, nextAuth] = await Promise.all([
+          fetchPasskeys(),
+          getAuthStatus().catch(() => store.authStatus),
+          store.refreshMediaStatus(),
+        ]);
         passkeys = list;
+        if (nextAuth) {
+          store.authStatus = nextAuth;
+        }
       }
     } finally {
       if (passkeySkTimer) {
@@ -85,6 +105,11 @@
     if (open && !dialogEl.open) {
       statusMsg = '';
       statusIsError = false;
+      backupStatusMsg = '';
+      backupStatusIsError = false;
+      pendingImport = null;
+      confirmRevokeId = null;
+      confirmLogoutMode = null;
       dialogEl.showModal();
       void refreshSecurity();
     } else if (!open && dialogEl.open) {
@@ -115,8 +140,18 @@
   async function handleDeletePasskey(id: string) {
     if (revokingId) return;
     revokingId = id;
+    confirmRevokeId = null;
+    statusMsg = '';
+    statusIsError = false;
     try {
-      await removePasskey(id);
+      const res = await removePasskey(id);
+      if (!res.ok) {
+        statusIsError = true;
+        statusMsg =
+          res.error === 'LAST_AUTH_METHOD'
+            ? 'No puedes revocar tu única Passkey mientras la clave maestra esté desactivada.'
+            : 'No se pudo revocar la Passkey.';
+      }
       passkeys = await fetchPasskeys();
     } finally {
       revokingId = null;
@@ -126,8 +161,8 @@
   async function handleExport() {
     if (exporting) return;
     exporting = true;
-    statusMsg = '';
-    statusIsError = false;
+    backupStatusMsg = '';
+    backupStatusIsError = false;
     try {
       await store.downloadExportJson();
     } finally {
@@ -139,42 +174,91 @@
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     if (!file || importing) return;
-    importing = true;
-    statusMsg = '';
-    statusIsError = false;
+    backupStatusMsg = '';
+    backupStatusIsError = false;
+    pendingImport = null;
     try {
-      await store.importJsonFile(file);
+      const bundle = await store.parseBackupJsonFile(file);
+      pendingImport = {
+        fileName: file.name,
+        bundle,
+        containers: bundle.containers.length,
+        items: bundle.items.length,
+        categories: Array.isArray(bundle.categories) ? bundle.categories.length : 0,
+      };
+    } catch (err) {
+      backupStatusMsg =
+        err instanceof Error ? err.message : 'No se pudo leer el archivo de respaldo JSON.';
+      backupStatusIsError = true;
+    } finally {
+      input.value = '';
+    }
+  }
+
+  async function confirmImportBackup() {
+    if (!pendingImport || importing) return;
+    importing = true;
+    backupStatusMsg = '';
+    backupStatusIsError = false;
+    try {
+      await store.importParsedBundle(pendingImport.bundle);
+      pendingImport = null;
       open = false;
     } catch (err) {
-      statusMsg = err instanceof Error ? err.message : 'No se pudo importar el respaldo JSON.';
-      statusIsError = true;
+      backupStatusMsg =
+        err instanceof Error ? err.message : 'No se pudo importar el respaldo JSON.';
+      backupStatusIsError = true;
     } finally {
       importing = false;
-      input.value = '';
     }
   }
 
   async function handleManualSync() {
     if (manualSyncing) return;
     manualSyncing = true;
+    backupStatusMsg = '';
+    backupStatusIsError = false;
     try {
       await store.syncNow(true);
       if (store.syncState === 'idle') {
         store.notify('Inventario sincronizado.', 'success');
+      } else {
+        backupStatusMsg = store.lastSyncError || 'No se pudo sincronizar en este momento.';
+        backupStatusIsError = true;
       }
     } finally {
       manualSyncing = false;
     }
   }
 
-  async function handleLogout() {
-    if (loggingOut) return;
-    loggingOut = true;
-    try {
-      await store.logout();
-      open = false;
-    } finally {
-      loggingOut = false;
+  function requestLogout(mode: 'single' | 'all') {
+    if (loggingOut || loggingOutAll) return;
+    if (mode === 'all' || store.pendingOps.length > 0) {
+      confirmLogoutMode = mode;
+      return;
+    }
+    void executeLogout('single');
+  }
+
+  async function executeLogout(mode: 'single' | 'all') {
+    if (loggingOut || loggingOutAll) return;
+    confirmLogoutMode = null;
+    if (mode === 'all') {
+      loggingOutAll = true;
+      try {
+        await store.logoutAll();
+        open = false;
+      } finally {
+        loggingOutAll = false;
+      }
+    } else {
+      loggingOut = true;
+      try {
+        await store.logout();
+        open = false;
+      } finally {
+        loggingOut = false;
+      }
     }
   }
 </script>
@@ -221,7 +305,9 @@
       <section class="card-section">
         <h3>Passkeys (Face ID / Windows Hello)</h3>
         <div class="row-inline">
+          <label for="passkey-device-name" class="sr-only">Nombre del dispositivo</label>
           <input
+            id="passkey-device-name"
             class="input"
             type="text"
             bind:value={passkeyLabel}
@@ -279,20 +365,40 @@
                     {pk.backedUp ? 'Sincronizada' : 'Este dispositivo'}
                   </small>
                 </div>
-                <button
-                  type="button"
-                  class="btn btn-danger btn-xs"
-                  disabled={revokingId !== null}
-                  onclick={() => void handleDeletePasskey(pk.id)}
-                >
-                  {#if revokingId === pk.id}
-                    <LoadingSpinner size={12} label="Revocando Passkey" />
-                    <span>Revocando...</span>
-                  {:else}
-                    <Icon name="trash-2" size={13} />
-                    <span>Revocar</span>
-                  {/if}
-                </button>
+                {#if confirmRevokeId === pk.id}
+                  <div class="pk-confirm">
+                    <button
+                      type="button"
+                      class="btn btn-xs"
+                      onclick={() => (confirmRevokeId = null)}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-danger-solid btn-xs"
+                      disabled={revokingId !== null}
+                      onclick={() => void handleDeletePasskey(pk.id)}
+                    >
+                      Confirmar
+                    </button>
+                  </div>
+                {:else}
+                  <button
+                    type="button"
+                    class="btn btn-danger btn-xs"
+                    disabled={revokingId !== null}
+                    onclick={() => (confirmRevokeId = pk.id)}
+                  >
+                    {#if revokingId === pk.id}
+                      <LoadingSpinner size={12} label="Revocando Passkey" />
+                      <span>Revocando...</span>
+                    {:else}
+                      <Icon name="trash-2" size={13} />
+                      <span>Revocar</span>
+                    {/if}
+                  </button>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -340,6 +446,52 @@
           </button>
 
           <label class="btn" class:disabled-label={importing || exporting}>
+            {#if pendingImport}
+              <div class="inline-confirm" role="region" aria-label="Confirmar importación">
+                <p class="confirm-text">
+                  <strong>{pendingImport.fileName}</strong> contiene
+                  <strong>{pendingImport.containers}</strong> ubicaciones,
+                  <strong>{pendingImport.items}</strong> objetos{#if pendingImport.categories > 0}
+                    {' '}y <strong>{pendingImport.categories}</strong> categorías{/if}. Se
+                  fusionarán con tu inventario actual.
+                </p>
+                <div class="row-inline">
+                  <button
+                    type="button"
+                    class="btn"
+                    disabled={importing}
+                    onclick={() => (pendingImport = null)}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-primary"
+                    disabled={importing}
+                    onclick={() => void confirmImportBackup()}
+                  >
+                    <Icon name="upload" size={14} />
+                    <span>Confirmar importación</span>
+                  </button>
+                </div>
+              </div>
+            {/if}
+
+            {#if backupStatusMsg}
+              <p
+                class="status-msg"
+                class:error={backupStatusIsError}
+                role={backupStatusIsError ? 'alert' : 'status'}
+              >
+                {#if backupStatusIsError}
+                  <Icon name="circle-alert" size={14} />
+                {:else}
+                  <Icon name="check" size={14} />
+                {/if}
+                <span>{backupStatusMsg}</span>
+              </p>
+            {/if}
+
             {#if importing}
               <LoadingSpinner size={14} tone="muted" label="Importando respaldo" />
               <span>Importando...</span>
@@ -350,7 +502,7 @@
             <input
               type="file"
               accept="application/json"
-              hidden
+              class="sr-only"
               disabled={importing || exporting}
               onchange={(e) => void handleImportFile(e)}
             />
@@ -372,6 +524,52 @@
           </button>
         </div>
 
+        {#if pendingImport}
+          <div class="inline-confirm" role="region" aria-label="Confirmar importación">
+            <p class="confirm-text">
+              <strong>{pendingImport.fileName}</strong> contiene
+              <strong>{pendingImport.containers}</strong> ubicaciones,
+              <strong>{pendingImport.items}</strong> objetos{#if pendingImport.categories > 0}
+                {' '}y <strong>{pendingImport.categories}</strong> categorías{/if}. Se fusionarán
+              con tu inventario actual.
+            </p>
+            <div class="row-inline">
+              <button
+                type="button"
+                class="btn"
+                disabled={importing}
+                onclick={() => (pendingImport = null)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                class="btn btn-primary"
+                disabled={importing}
+                onclick={() => void confirmImportBackup()}
+              >
+                <Icon name="upload" size={14} />
+                <span>Confirmar importación</span>
+              </button>
+            </div>
+          </div>
+        {/if}
+
+        {#if backupStatusMsg}
+          <p
+            class="status-msg"
+            class:error={backupStatusIsError}
+            role={backupStatusIsError ? 'alert' : 'status'}
+          >
+            {#if backupStatusIsError}
+              <Icon name="circle-alert" size={14} />
+            {:else}
+              <Icon name="check" size={14} />
+            {/if}
+            <span>{backupStatusMsg}</span>
+          </p>
+        {/if}
+
         {#if importing}
           <div class="import-progress" role="status" aria-live="polite">
             <span class="muted small-note">
@@ -384,20 +582,89 @@
 
       {#if store.authStatus?.authRequired}
         <section class="card-section logout-section">
-          <button
-            type="button"
-            class="btn btn-danger logout-btn"
-            disabled={loggingOut}
-            onclick={() => void handleLogout()}
-          >
-            {#if loggingOut}
-              <LoadingSpinner size={14} label="Cerrando sesión" />
-              <span>Cerrando sesión...</span>
-            {:else}
-              <Icon name="log-out" size={14} />
-              <span>Cerrar sesión</span>
+          <div class="section-head">
+            <h3>Sesiones</h3>
+            {#if typeof store.authStatus.activeSessions === 'number'}
+              <span class="muted small-note tabular">
+                {store.authStatus.activeSessions === 1
+                  ? '1 sesión activa'
+                  : `${store.authStatus.activeSessions} sesiones activas`}
+              </span>
             {/if}
-          </button>
+          </div>
+          {#if confirmLogoutMode}
+            <div class="inline-confirm danger-confirm" role="alert">
+              <p class="confirm-text">
+                {#if store.pendingOps.length > 0}
+                  Tienes <strong>{store.pendingOps.length}</strong>
+                  {store.pendingOps.length === 1 ? 'cambio pendiente' : 'cambios pendientes'} sin sincronizar.
+                  Si sales ahora se perderán en este dispositivo.
+                {:else}
+                  Se cerrará la sesión en todos tus dispositivos conectados y deberás volver a
+                  entrar.
+                {/if}
+              </p>
+              <div class="row-inline">
+                <button type="button" class="btn" onclick={() => (confirmLogoutMode = null)}>
+                  Cancelar
+                </button>
+                {#if store.pendingOps.length > 0}
+                  <button
+                    type="button"
+                    class="btn btn-soft"
+                    disabled={manualSyncing}
+                    onclick={() => void handleManualSync()}
+                  >
+                    <Icon name="refresh-cw" size={14} />
+                    <span>Sincronizar primero</span>
+                  </button>
+                {/if}
+                <button
+                  type="button"
+                  class="btn btn-danger-solid"
+                  disabled={loggingOut || loggingOutAll}
+                  onclick={() => confirmLogoutMode && void executeLogout(confirmLogoutMode)}
+                >
+                  <Icon name="log-out" size={14} />
+                  <span>
+                    {confirmLogoutMode === 'all' ? 'Sí, cerrar en todos' : 'Salir y descartar'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          {:else}
+            <div class="row-inline">
+              <button
+                type="button"
+                class="btn logout-btn"
+                disabled={loggingOut || loggingOutAll}
+                onclick={() => requestLogout('single')}
+              >
+                {#if loggingOut}
+                  <LoadingSpinner size={14} tone="muted" label="Cerrando sesión" />
+                  <span>Cerrando sesión...</span>
+                {:else}
+                  <Icon name="log-out" size={14} />
+                  <span>Cerrar sesión</span>
+                {/if}
+              </button>
+
+              <button
+                type="button"
+                class="btn btn-danger logout-btn"
+                disabled={loggingOut || loggingOutAll}
+                onclick={() => requestLogout('all')}
+              >
+                {#if loggingOutAll}
+                  <LoadingSpinner size={14} label="Revocando sesiones" />
+                  <span>Revocando...</span>
+                {:else}
+                  <Icon name="shield-off" size={14} />
+                  <span>Cerrar en todos</span>
+                {/if}
+              </button>
+            </div>
+          {/if}
         </section>
       {/if}
     </div>
@@ -576,10 +843,46 @@
     flex-direction: column;
   }
 
+  .pk-confirm {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .inline-confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+  }
+
+  .inline-confirm.danger-confirm {
+    border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+    background: color-mix(in srgb, var(--danger) 6%, var(--bg));
+  }
+
+  .confirm-text {
+    margin: 0;
+    font-size: 0.84rem;
+    line-height: 1.4;
+    color: var(--text);
+  }
+
   .btn-xs {
     min-height: 28px;
     padding: 2px 8px;
     font-size: 0.8rem;
+  }
+
+  @media (pointer: coarse), (max-width: 767px) {
+    .btn-xs {
+      min-height: 44px;
+      padding: 6px 12px;
+      font-size: 0.84rem;
+    }
   }
 
   .import-progress {

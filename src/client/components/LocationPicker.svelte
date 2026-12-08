@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveContainerTone } from '../../shared/colors';
   import {
     CONTAINER_ICON_OPTIONS,
     resolveContainerIconKey,
@@ -30,6 +31,9 @@
 
   const selectedNode = $derived(
     selectedId ? (store.containerIndex.byId.get(selectedId) ?? null) : null,
+  );
+  const selectedTone = $derived(
+    selectedNode ? resolveContainerTone(selectedNode.container, store.containerIndex) : null,
   );
 
   // Build 1-tap quick choices: active context container + up to 3 recents (deduplicated)
@@ -174,14 +178,17 @@
   <button
     type="button"
     class="selected-box"
+    data-tone={selectedTone ?? undefined}
     aria-expanded={expanded}
     onclick={() => (expanded = !expanded)}
   >
     <span class="selected-lead">
-      <Icon
-        name={selectedNode ? resolveContainerIconKey(selectedNode.container.icon) : 'inbox'}
-        size={16}
-      />
+      <span class="selected-icon">
+        <Icon
+          name={selectedNode ? resolveContainerIconKey(selectedNode.container.icon) : 'inbox'}
+          size={15}
+        />
+      </span>
       <span class="selected-path">
         {selectedNode ? selectedNode.breadcrumb : 'Sin asignar'}
       </span>
@@ -193,17 +200,22 @@
   {#if quickChoices.length > 0 && !expanded}
     <div class="quick-row" role="group" aria-label="Ubicaciones rápidas">
       {#each quickChoices as node (node.container.id)}
+        {@const tone = resolveContainerTone(node.container, store.containerIndex)}
         <button
           type="button"
           class="quick-opt"
           class:active={selectedId === node.container.id}
+          aria-pressed={selectedId === node.container.id}
+          data-tone={tone ?? undefined}
           title={node.breadcrumb}
           onclick={() => {
             selectedId = node.container.id;
             onUserPick?.();
           }}
         >
-          <Icon name={resolveContainerIconKey(node.container.icon)} size={14} />
+          <span class="quick-opt-icon">
+            <Icon name={resolveContainerIconKey(node.container.icon)} size={14} />
+          </span>
           <span>{node.container.name}</span>
         </button>
       {/each}
@@ -211,6 +223,7 @@
         type="button"
         class="quick-opt"
         class:active={selectedId === null}
+        aria-pressed={selectedId === null}
         onclick={() => {
           selectedId = null;
           onUserPick?.();
@@ -414,6 +427,7 @@
 
   .link-btn:hover {
     text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   .selected-box {
@@ -442,6 +456,17 @@
     color: var(--text);
   }
 
+  .selected-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    background: var(--tone-soft, var(--surface-elev));
+    color: var(--tone-fg, var(--muted));
+    display: inline-grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
   .selected-path {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -465,12 +490,22 @@
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--surface);
-    color: var(--muted);
+    color: var(--text);
     font-size: 0.82rem;
     font-weight: 500;
+    transition:
+      border-color 100ms ease,
+      background-color 100ms ease,
+      color 100ms ease;
   }
 
-  .quick-opt span {
+  .quick-opt-icon {
+    display: inline-flex;
+    color: var(--tone-fg, var(--muted));
+    flex-shrink: 0;
+  }
+
+  .quick-opt > span:not(.quick-opt-icon) {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -478,14 +513,15 @@
   }
 
   .quick-opt:hover {
-    color: var(--text);
-    border-color: var(--border-strong);
+    border-color: var(--tone-border, var(--border-strong));
+    background: var(--tone-soft, var(--surface-elev));
   }
 
   .quick-opt.active {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-    color: var(--accent);
+    background: var(--tone-soft, var(--accent-soft));
+    border-color: var(--tone-fg, var(--accent));
+    color: var(--tone-fg, var(--accent));
+    font-weight: 580;
   }
 
   .picker-panel {
@@ -502,6 +538,14 @@
     padding: 8px 10px;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
+    transition:
+      border-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+
+  .picker-search:focus-within {
+    border-bottom-color: var(--accent);
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 32%, transparent);
   }
 
   .picker-search input {
@@ -648,9 +692,19 @@
     }
 
     .quick-opt {
-      min-height: 38px;
-      padding: 6px 11px;
+      min-height: 44px;
+      padding: 6px 12px;
       font-size: 0.85rem;
+    }
+
+    .btn-sm {
+      min-height: 44px;
+      padding: 6px 12px;
+    }
+
+    .link-btn {
+      min-height: 36px;
+      padding: 4px 2px;
     }
 
     .picker-row {

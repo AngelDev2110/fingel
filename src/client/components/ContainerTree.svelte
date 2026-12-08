@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveContainerTone } from '../../shared/colors';
   import { resolveContainerIconKey } from '../../shared/icons';
   import type { Container } from '../../shared/types';
   import { filterContainers } from '../lib/search';
@@ -130,19 +131,21 @@
       {:else}
         <ul class="flat-results">
           {#each filteredNodes as node (node.container.id)}
+            {@const nodeTone = resolveContainerTone(node.container, store.containerIndex)}
             <li>
               <button
                 type="button"
                 class="flat-row"
                 class:selected={store.selectedContainerId === node.container.id}
+                data-tone={nodeTone ?? undefined}
                 aria-current={store.selectedContainerId === node.container.id ? 'page' : undefined}
                 onclick={() => {
                   store.selectedContainerId = node.container.id;
                   onSelectDone?.();
                 }}
               >
-                <span class="flat-icon">
-                  <Icon name={resolveContainerIconKey(node.container.icon)} size={15} />
+                <span class="flat-icon" data-tone={nodeTone ?? undefined}>
+                  <Icon name={resolveContainerIconKey(node.container.icon)} size={14} />
                 </span>
                 <span class="flat-text">
                   <strong>{node.container.name}</strong>
@@ -284,6 +287,7 @@
 
   .tree-search:focus-within {
     border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
   }
 
   .tree-search input {
@@ -377,18 +381,25 @@
   }
 
   .flat-row.selected {
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--tone-soft, var(--accent-soft));
+    color: var(--tone-fg, var(--accent));
   }
 
   .flat-icon {
-    display: inline-flex;
-    color: var(--muted);
+    width: 24px;
+    height: 24px;
+    border-radius: var(--radius-sm);
+    background: var(--tone-soft, transparent);
+    border: 1px solid var(--tone-border, transparent);
+    display: inline-grid;
+    place-items: center;
+    color: var(--tone-fg, var(--muted));
     flex-shrink: 0;
   }
 
-  .flat-row.selected .flat-icon {
-    color: var(--accent);
+  .flat-row.selected .flat-icon,
+  .flat-row.selected .count-num {
+    color: var(--tone-fg, var(--accent));
   }
 
   .flat-text {
@@ -456,15 +467,20 @@
     }
 
     .tree-search {
-      min-height: 42px;
+      min-height: 44px;
     }
 
     .tree-search input {
       font-size: 16px;
     }
 
+    .tree-clear {
+      width: 44px;
+      height: 44px;
+    }
+
     .btn-sm {
-      min-height: 40px;
+      min-height: 44px;
       padding: 6px 12px;
     }
   }

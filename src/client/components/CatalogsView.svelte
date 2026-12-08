@@ -196,6 +196,7 @@
   }
 
   .subtab-btn.active {
+    background: var(--accent-soft);
     color: var(--accent);
     font-weight: 600;
   }
@@ -203,11 +204,10 @@
   .subtab-btn.active::after {
     content: '';
     position: absolute;
-    left: 6px;
-    right: 6px;
+    left: 0;
+    right: 0;
     bottom: 0;
     height: 2px;
-    border-radius: 2px 2px 0 0;
     background: var(--accent);
   }
 

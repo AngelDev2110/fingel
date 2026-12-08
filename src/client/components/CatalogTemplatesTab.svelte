@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveIconTone } from '../../shared/colors';
   import { normalizeSearch } from '../../shared/normalize';
   import {
     DEFAULT_CATEGORY_PRESETS,
@@ -168,14 +169,15 @@
       {#each starterGroups as group (group.root.key)}
         {@const rootExistingId = existingContainersByNormName.get(normalizeSearch(group.root.name))}
         {@const rootHint = linkedCategoryHint(group.root)}
+        {@const rootTone = resolveIconTone(group.root.icon)}
         <li class="tpl-row" class:exists={Boolean(rootExistingId)}>
           {#if rootExistingId}
             <div class="tpl-row-main">
               <span class="state-icon ok" aria-hidden="true">
                 <Icon name="check" size={14} />
               </span>
-              <span class="tpl-icon">
-                <Icon name={group.root.icon} size={15} />
+              <span class="tpl-icon fg-tone-badge" data-tone={rootTone}>
+                <Icon name={group.root.icon} size={14} />
               </span>
               <div class="tpl-copy">
                 <strong>{group.root.name}</strong>
@@ -199,8 +201,8 @@
                 checked={selectedKeys.includes(group.root.key)}
                 onchange={() => toggleTemplate(group.root)}
               />
-              <span class="tpl-icon">
-                <Icon name={group.root.icon} size={15} />
+              <span class="tpl-icon fg-tone-badge" data-tone={rootTone}>
+                <Icon name={group.root.icon} size={14} />
               </span>
               <span class="tpl-copy">
                 <strong>{group.root.name}</strong>
@@ -215,6 +217,7 @@
         {#each group.children as child (child.key)}
           {@const childExistingId = existingContainersByNormName.get(normalizeSearch(child.name))}
           {@const childHint = linkedCategoryHint(child)}
+          {@const childTone = resolveIconTone(child.icon)}
           <li class="tpl-row child-row" class:exists={Boolean(childExistingId)}>
             {#if childExistingId}
               <div class="tpl-row-main">
@@ -224,8 +227,8 @@
                 <span class="state-icon ok" aria-hidden="true">
                   <Icon name="check" size={14} />
                 </span>
-                <span class="tpl-icon">
-                  <Icon name={child.icon} size={15} />
+                <span class="tpl-icon fg-tone-badge" data-tone={childTone}>
+                  <Icon name={child.icon} size={14} />
                 </span>
                 <div class="tpl-copy">
                   <strong>{child.name}</strong>
@@ -252,8 +255,8 @@
                   checked={selectedKeys.includes(child.key)}
                   onchange={() => toggleTemplate(child)}
                 />
-                <span class="tpl-icon">
-                  <Icon name={child.icon} size={15} />
+                <span class="tpl-icon fg-tone-badge" data-tone={childTone}>
+                  <Icon name={child.icon} size={14} />
                 </span>
                 <span class="tpl-copy">
                   <strong>{child.name}</strong>
@@ -308,10 +311,11 @@
     <ul class="list-surface" aria-label="Categorías predefinidas">
       {#each DEFAULT_CATEGORY_PRESETS as preset (preset.id)}
         {@const isMissing = missingPresetIds.has(preset.id)}
+        {@const presetTone = resolveIconTone(preset.icon)}
         <li class="preset-row" class:missing={isMissing}>
           <div class="preset-lead">
-            <span class="tpl-icon">
-              <Icon name={preset.icon} size={15} />
+            <span class="tpl-icon fg-tone-badge" data-tone={presetTone}>
+              <Icon name={preset.icon} size={14} />
             </span>
             <div class="tpl-copy">
               <strong>{preset.name}</strong>
@@ -423,6 +427,7 @@
 
   .text-btn:hover:not(:disabled) {
     text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   .text-btn:disabled {
@@ -438,6 +443,7 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     background: var(--surface);
+    box-shadow: var(--shadow-surface);
     overflow: hidden;
   }
 
@@ -504,8 +510,8 @@
   }
 
   .tpl-icon {
-    display: inline-flex;
-    color: var(--muted);
+    width: 26px;
+    height: 26px;
     flex-shrink: 0;
   }
 
@@ -532,34 +538,39 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 3px 7px;
-    border: 1px solid var(--border);
+    padding: 3px 8px;
+    border: 1px solid var(--tone-emerald-border);
     border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--muted);
+    background: var(--tone-emerald-soft);
+    color: var(--tone-emerald);
     font-size: 0.77rem;
-    font-weight: 500;
+    font-weight: 560;
     white-space: nowrap;
     flex-shrink: 0;
   }
 
   .jump-btn:hover {
-    border-color: var(--accent);
-    color: var(--accent);
+    border-color: var(--tone-emerald);
   }
 
   .preset-state {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 0.78rem;
-    font-weight: 550;
-    color: var(--warn);
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--tone-amber-border);
+    background: var(--tone-amber-soft);
+    font-size: 0.76rem;
+    font-weight: 580;
+    color: var(--tone-amber);
     flex-shrink: 0;
   }
 
   .preset-state.active {
-    color: var(--success);
+    border-color: var(--tone-emerald-border);
+    background: var(--tone-emerald-soft);
+    color: var(--tone-emerald);
   }
 
   @media (pointer: coarse), (max-width: 767px) {

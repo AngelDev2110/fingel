@@ -1,5 +1,11 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import {
+    COLOR_TONE_OPTIONS,
+    normalizeColorTone,
+    resolveInheritedParentTone,
+    type ColorToneKey,
+  } from '../../shared/colors';
   import { resolveContainerIconKey, type ContainerIconKey } from '../../shared/icons';
   import { getDescendantIds } from '../../shared/tree';
   import type { Container, Item } from '../../shared/types';
@@ -37,6 +43,7 @@
   let containerId = $state<string | null>(null);
   let parentId = $state<string | null>(null);
   let icon = $state<ContainerIconKey>('box');
+  let color = $state<ColorToneKey | ''>('');
   let imageKey = $state<string | null>(null);
   let photoUploading = $state(false);
   let photoStatusText = $state('');
@@ -49,6 +56,34 @@
     const blocked = getDescendantIds(store.containers, mode.container.id);
     blocked.add(mode.container.id);
     return blocked;
+  });
+
+  const containerDeleteImpact = $derived.by(() => {
+    if (!mode || mode.kind !== 'container-edit') {
+      return { subcontainers: 0, items: 0 };
+    }
+    const subcontainers = getDescendantIds(store.containers, mode.container.id).size;
+    const items = store.containerIndex.byId.get(mode.container.id)?.totalItemCount ?? 0;
+    return { subcontainers, items };
+  });
+
+  const inheritedTone = $derived<ColorToneKey | null>(
+    resolveInheritedParentTone(
+      parentId,
+      store.containerIndex,
+      mode?.kind === 'container-edit' ? mode.container.id : undefined,
+    ),
+  );
+  const activeColorLabel = $derived.by(() => {
+    if (color) {
+      return COLOR_TONE_OPTIONS.find((o) => o.key === color)?.label ?? color;
+    }
+    if (inheritedTone) {
+      const inheritedName =
+        COLOR_TONE_OPTIONS.find((o) => o.key === inheritedTone)?.label ?? inheritedTone;
+      return `Heredado · ${inheritedName}`;
+    }
+    return 'Neutro (sin color)';
   });
 
   $effect(() => {
@@ -71,12 +106,14 @@
           description = currentMode.container.description;
           parentId = currentMode.container.parentId ?? null;
           icon = resolveContainerIconKey(currentMode.container.icon);
+          color = normalizeColorTone(currentMode.container.color) ?? '';
           imageKey = currentMode.container.imageKey ?? null;
         } else {
           name = '';
           description = '';
           parentId = currentMode.parentId ?? null;
           icon = 'box';
+          color = '';
           imageKey = null;
         }
         photoUploading = false;
@@ -118,6 +155,7 @@
           description,
           parentId: parentId || null,
           icon,
+          color,
           imageKey,
         });
       } else {
@@ -126,6 +164,7 @@
           description,
           parentId: parentId || null,
           icon,
+          color,
           imageKey,
         });
       }
@@ -238,6 +277,59 @@
         />
 
         <IconPicker bind:this={iconPicker} bind:value={icon} name="edit-container-icon" />
+
+        <div class="field color-field" role="group" aria-labelledby="edit-color-label">
+          <div class="color-head">
+            <span id="edit-color-label" class="color-label">Color de zona</span>
+            <span class="color-current" data-tone={color || inheritedTone || undefined}>
+              <span class="color-current-dot" aria-hidden="true"></span>
+              <span>{activeColorLabel}</span>
+            </span>
+          </div>
+          <div class="color-row" role="radiogroup" aria-labelledby="edit-color-label">
+            <label
+              class="color-opt auto-opt"
+              class:selected={color === ''}
+              data-tone={inheritedTone ?? undefined}
+              title={inheritedTone
+                ? 'Heredar color de la zona padre'
+                : 'Mantener neutro sin color asignado'}
+            >
+              <input
+                type="radio"
+                class="sr-only"
+                name="edit-container-color"
+                value=""
+                checked={color === ''}
+                onchange={() => (color = '')}
+              />
+              <span class="auto-label">{inheritedTone ? 'Heredar' : 'Neutro'}</span>
+            </label>
+            {#each COLOR_TONE_OPTIONS as opt (opt.key)}
+              <label
+                class="color-opt"
+                class:selected={color === opt.key}
+                data-tone={opt.key}
+                title={opt.label}
+              >
+                <input
+                  type="radio"
+                  class="sr-only"
+                  name="edit-container-color"
+                  value={opt.key}
+                  checked={color === opt.key}
+                  onchange={() => (color = opt.key)}
+                />
+                <span class="swatch-dot" aria-hidden="true">
+                  {#if color === opt.key}
+                    <Icon name="check" size={12} strokeWidth={2.5} />
+                  {/if}
+                </span>
+                <span class="sr-only">{opt.label}</span>
+              </label>
+            {/each}
+          </div>
+        </div>
       {/if}
 
       <PhotoPicker
@@ -273,23 +365,64 @@
             </button>
           {:else if mode.kind === 'item'}
             <div class="confirm-row">
-              <span class="muted">¿Eliminar definitivamente?</span>
-              <button
-                type="button"
-                class="btn btn-danger-solid"
-                onclick={() => void handleDelete()}
-              >
-                <Icon name="trash-2" size={14} />
-                <span>Sí, eliminar</span>
-              </button>
+              <span class="muted">¿Eliminar este objeto? Podrás deshacerlo al instante.</span>
+              <div class="confirm-btns">
+                <button type="button" class="btn" onclick={() => (confirmDelete = false)}>
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-danger-solid"
+                  onclick={() => void handleDelete()}
+                >
+                  <Icon name="trash-2" size={14} />
+                  <span>Sí, eliminar</span>
+                </button>
+              </div>
+            </div>
+          {:else if containerDeleteImpact.subcontainers === 0 && containerDeleteImpact.items === 0}
+            <div class="confirm-row">
+              <span class="muted">Esta ubicación está vacía. ¿Eliminarla?</span>
+              <div class="confirm-btns">
+                <button type="button" class="btn" onclick={() => (confirmDelete = false)}>
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-danger-solid"
+                  onclick={() => void handleDelete('reparent')}
+                >
+                  <Icon name="trash-2" size={14} />
+                  <span>Sí, eliminar</span>
+                </button>
+              </div>
             </div>
           {:else}
             <div class="confirm-stack">
-              <p class="muted confirm-prompt">¿Qué hacer con lo que está guardado dentro?</p>
+              <p class="confirm-prompt">
+                Contiene
+                {#if containerDeleteImpact.subcontainers > 0}
+                  <strong>
+                    {containerDeleteImpact.subcontainers === 1
+                      ? '1 subcaja'
+                      : `${containerDeleteImpact.subcontainers} subcajas`}
+                  </strong>{#if containerDeleteImpact.items > 0}{' y '}{/if}
+                {/if}
+                {#if containerDeleteImpact.items > 0}
+                  <strong>
+                    {containerDeleteImpact.items === 1
+                      ? '1 objeto'
+                      : `${containerDeleteImpact.items} objetos`}
+                  </strong>
+                {/if}. ¿Qué quieres hacer con su contenido?
+              </p>
               <div class="confirm-row">
+                <button type="button" class="btn" onclick={() => (confirmDelete = false)}>
+                  Cancelar
+                </button>
                 <button type="button" class="btn" onclick={() => void handleDelete('reparent')}>
                   <Icon name="arrow-right-left" size={14} />
-                  <span>Subir contenido al padre</span>
+                  <span>Subir al padre</span>
                 </button>
                 <button
                   type="button"
@@ -348,6 +481,113 @@
   .danger-zone {
     padding-top: 10px;
     border-top: 1px solid var(--border);
+  }
+
+  .confirm-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .color-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .color-label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .color-current {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.79rem;
+    font-weight: 560;
+    color: var(--tone-fg);
+  }
+
+  .color-current-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--tone-fg);
+  }
+
+  .color-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .color-opt {
+    display: inline-grid;
+    place-items: center;
+    min-width: 34px;
+    height: 34px;
+    padding: 0 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    cursor: pointer;
+    transition:
+      border-color 110ms ease,
+      background-color 110ms ease;
+  }
+
+  .color-opt:has(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .color-opt:hover {
+    border-color: var(--border-strong);
+  }
+
+  .color-opt.selected {
+    border-color: var(--tone-fg);
+    background: var(--tone-soft);
+  }
+
+  .auto-opt {
+    padding: 0 10px;
+  }
+
+  .auto-label {
+    font-size: 0.78rem;
+    font-weight: 580;
+    color: var(--muted);
+  }
+
+  .auto-opt.selected .auto-label {
+    color: var(--tone-fg);
+  }
+
+  .swatch-dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--tone-fg);
+    color: var(--surface);
+    display: grid;
+    place-items: center;
+  }
+
+  @media (pointer: coarse), (max-width: 767px) {
+    .color-opt {
+      min-width: 44px;
+      height: 44px;
+    }
+
+    .swatch-dot {
+      width: 20px;
+      height: 20px;
+    }
   }
 
   .confirm-row {

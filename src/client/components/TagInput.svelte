@@ -136,11 +136,12 @@
   <label for={id}>{label}</label>
 
   {#if tags.length > 0}
-    <div class="selected-tags" aria-label="Etiquetas seleccionadas">
+    <div class="selected-tags" role="group" aria-label="Etiquetas seleccionadas">
       {#each tags as tag (tag)}
         <button
           type="button"
           class="tag-chip active"
+          data-tone={store.getTagTone(tag) ?? undefined}
           aria-label={`Quitar etiqueta ${tag}`}
           onclick={() => removeTag(tag)}
         >
@@ -161,6 +162,7 @@
         aria-expanded={showDropdown}
         aria-controls={`${id}-suggestions`}
         aria-autocomplete="list"
+        aria-activedescendant={showDropdown ? `${id}-opt-${safeHighlight}` : undefined}
         autocomplete="off"
         bind:value={draft}
         {placeholder}
@@ -199,15 +201,14 @@
       >
         {#each dropdownMatches as match, idx (match.canonical)}
           <button
+            id={`${id}-opt-${idx}`}
             type="button"
             role="option"
             aria-selected={safeHighlight === idx}
             class="tag-opt"
             class:highlighted={safeHighlight === idx}
-            onmousedown={(e) => {
-              e.preventDefault();
-              addTag(match.tag);
-            }}
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => addTag(match.tag)}
           >
             <span class="tag-opt-name">
               <Icon name="tag" size={13} />
@@ -223,15 +224,14 @@
 
         {#if canCreateNew}
           <button
+            id={`${id}-opt-${dropdownMatches.length}`}
             type="button"
             role="option"
             aria-selected={safeHighlight === dropdownMatches.length}
             class="tag-opt create-opt"
             class:highlighted={safeHighlight === dropdownMatches.length}
-            onmousedown={(e) => {
-              e.preventDefault();
-              addTag(cleanDraft);
-            }}
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => addTag(cleanDraft)}
           >
             <span class="tag-opt-name">
               <Icon name="plus" size={13} />
@@ -244,9 +244,14 @@
   </div>
 
   {#if quickSuggestions.length > 0 && !showDropdown}
-    <div class="quick-pool" aria-label="Etiquetas sugeridas">
+    <div class="quick-pool" role="group" aria-label="Etiquetas sugeridas">
       {#each quickSuggestions as tag (tag)}
-        <button type="button" class="tag-chip" onclick={() => addTag(tag)}>
+        <button
+          type="button"
+          class="tag-chip"
+          data-tone={store.getTagTone(tag) ?? undefined}
+          onclick={() => addTag(tag)}
+        >
           <span>#{tag}</span>
         </button>
       {/each}
@@ -272,11 +277,7 @@
   }
 
   .tag-dropdown {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: calc(100% + 4px);
-    z-index: 20;
+    margin-top: 6px;
     display: flex;
     flex-direction: column;
     max-height: 210px;
@@ -284,7 +285,7 @@
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     background: var(--surface);
-    box-shadow: var(--shadow-modal);
+    box-shadow: var(--shadow-surface);
   }
 
   .tag-opt {
@@ -347,17 +348,36 @@
     border-color: var(--border-strong);
   }
 
+  .tag-chip[data-tone] {
+    border-color: var(--tone-border);
+    background: var(--tone-soft);
+    color: var(--tone-fg);
+  }
+
+  .tag-chip[data-tone]:hover {
+    border-color: var(--tone-fg);
+    color: var(--tone-fg);
+  }
+
   .tag-chip.active {
     border-color: var(--accent);
     background: var(--accent-soft);
     color: var(--accent);
   }
 
+  .tag-chip[data-tone].active {
+    border-color: var(--tone-fg);
+    background: var(--tone-soft);
+    color: var(--tone-fg);
+    box-shadow: inset 0 0 0 1px var(--tone-fg);
+    font-weight: 560;
+  }
+
   @media (pointer: coarse), (max-width: 767px) {
     .tag-chip {
-      min-height: 34px;
-      padding: 5px 10px;
-      font-size: 0.84rem;
+      min-height: 44px;
+      padding: 6px 12px;
+      font-size: 0.85rem;
     }
 
     .tag-opt {

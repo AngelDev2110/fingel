@@ -1,15 +1,18 @@
 <script lang="ts">
+  import { resolveContainerTone } from '../../shared/colors';
   import { resolveContainerIconKey } from '../../shared/icons';
   import type { Container, Item } from '../../shared/types';
   import { getMediaUrl } from '../lib/api';
   import { closeDialogAnimated, dialogEnhancements } from '../lib/ios';
   import { store } from '../lib/store.svelte';
+  import { formatQuantityBadge, formatQuantityDetail } from '../lib/undo';
   import Icon from './Icon.svelte';
   import ProgressiveImage from './ProgressiveImage.svelte';
 
   let {
     item = $bindable<Item | null>(null),
     onEdit,
+    onMove,
     onPreviewPhoto,
     onPreviewContainerPhoto,
     onSelectContainer,
@@ -17,6 +20,7 @@
   }: {
     item: Item | null;
     onEdit?: (item: Item) => void;
+    onMove?: (item: Item) => void;
     onPreviewPhoto?: (item: Item) => void;
     onPreviewContainerPhoto?: (container: Container) => void;
     onSelectContainer?: (containerId: string | null) => void;
@@ -36,11 +40,27 @@
     return store.containerIndex.byId.get(liveItem.containerId) ?? null;
   });
 
+  const containerTone = $derived(
+    containerNode ? resolveContainerTone(containerNode.container, store.containerIndex) : null,
+  );
+
   const locationAncestors = $derived(
     containerNode ? containerNode.breadcrumbParts.slice(0, -1) : [],
   );
 
   const isOutOfStock = $derived(liveItem ? liveItem.quantity === 0 : false);
+
+  const detailSession = $derived(
+    liveItem && store.detailQuantitySession?.itemId === liveItem.id
+      ? store.detailQuantitySession
+      : null,
+  );
+
+  const detailBadge = $derived(
+    detailSession
+      ? formatQuantityBadge(detailSession.toQty, detailSession.toQty - detailSession.fromQty)
+      : undefined,
+  );
 
   const dateFormatter = new Intl.DateTimeFormat('es', {
     dateStyle: 'medium',
@@ -65,13 +85,20 @@
     const current = item;
     if (!dialogEl) return;
     if (current) {
+      if (store.detailQuantitySession && store.detailQuantitySession.itemId !== current.id) {
+        store.clearDetailQuantitySession();
+      }
       if (!dialogEl.open) dialogEl.showModal();
-    } else if (dialogEl.open) {
-      void closeDialogAnimated(dialogEl);
+    } else {
+      store.clearDetailQuantitySession();
+      if (dialogEl.open) {
+        void closeDialogAnimated(dialogEl);
+      }
     }
   });
 
   function requestClose() {
+    store.clearDetailQuantitySession();
     if (dialogEl) {
       void closeDialogAnimated(dialogEl);
     } else {
@@ -87,6 +114,16 @@
     }
     item = null;
     onEdit?.(targetItem);
+  }
+
+  async function switchToMove() {
+    if (!liveItem) return;
+    const targetItem = liveItem;
+    if (dialogEl) {
+      await closeDialogAnimated(dialogEl);
+    }
+    item = null;
+    onMove?.(targetItem);
   }
 
   async function jumpToLocation() {
@@ -113,7 +150,10 @@
   class="fg-dialog detail-dialog"
   aria-labelledby="item-detail-title"
   use:dialogEnhancements
-  onclose={() => (item = null)}
+  onclose={() => {
+    store.clearDetailQuantitySession();
+    item = null;
+  }}
   {...{ closedby: 'any' } as Record<string, string>}
 >
   {#if liveItem}
@@ -157,25 +197,73 @@
         {/if}
 
         <div class="detail-stock-card" class:zero={isOutOfStock}>
-          <div class="stock-readout">
-            <span class="detail-label">Cantidad</span>
-            <div class="stock-figure">
-              <strong class="stock-num" class:zero={isOutOfStock}>{liveItem.quantity}</strong>
-              {#if liveItem.unit}
-                <span class="stock-unit">{liveItem.unit}</span>
-              {/if}
+          <div class="detail-stock-top">
+            <div class="stock-readout">
+              <span class="detail-label">Cantidad</span>
+              <div class="stock-figure">
+                <strong class="stock-num" class:zero={isOutOfStock}>{liveItem.quantity}</strong>
+                {#if liveItem.unit}
+                  <span class="stock-unit">{liveItem.unit}</span>
+                {/if}
+                <span class="stock-pill" class:zero={isOutOfStock}>
+                  {#if isOutOfStock}
+                    <Icon name="circle-alert" size={12} />
+                    <span>Sin stock</span>
+                  {:else}
+                    <Icon name="check" size={12} />
+                    <span>Disponible</span>
+                  {/if}
+                </span>
+              </div>
+            </div>
+
+            <div
+              class="detail-qty-stepper"
+              role="group"
+              aria-label={`Ajustar cantidad de ${liveItem.name}`}
+            >
+              <button
+                type="button"
+                class="detail-qty-btn"
+                aria-label={`Restar 1 a ${liveItem.name}`}
+                disabled={liveItem.quantity <= 0}
+                onclick={() => void store.adjustQuantity(liveItem.id, -1, { source: 'detail' })}
+              >
+                <Icon name="minus" size={15} />
+              </button>
+              <button
+                type="button"
+                class="detail-qty-btn"
+                aria-label={`Sumar 1 a ${liveItem.name}`}
+                onclick={() => void store.adjustQuantity(liveItem.id, 1, { source: 'detail' })}
+              >
+                <Icon name="plus" size={15} />
+              </button>
             </div>
           </div>
 
-          <span class="stock-pill" class:zero={isOutOfStock}>
-            {#if isOutOfStock}
-              <Icon name="circle-alert" size={13} />
-              <span>Sin stock</span>
-            {:else}
-              <Icon name="check" size={13} />
-              <span>Disponible</span>
-            {/if}
-          </span>
+          {#if detailSession}
+            <div class="detail-qty-undo" role="status" aria-live="polite">
+              <div class="detail-qty-undo-info">
+                {#if detailBadge}
+                  <span
+                    class="detail-delta-pill"
+                    class:positive={detailBadge.tone === 'positive'}
+                    class:danger={detailBadge.tone === 'danger'}
+                  >
+                    {detailBadge.text}
+                  </span>
+                {/if}
+                <span class="detail-qty-undo-text tabular">
+                  Ajustado: {formatQuantityDetail(detailSession)}
+                </span>
+              </div>
+              <button type="button" class="detail-undo-btn" onclick={() => void store.undoLast()}>
+                <Icon name="undo-2" size={13} />
+                <span>Deshacer</span>
+              </button>
+            </div>
+          {/if}
         </div>
 
         <section class="detail-section" aria-label="Ubicación">
@@ -189,7 +277,7 @@
             {/if}
           </div>
 
-          <div class="location-card">
+          <div class="location-card" data-tone={containerTone ?? undefined}>
             {#if containerNode}
               {#if locationAncestors.length > 0}
                 <ol class="loc-trail" aria-label="Ruta padre">
@@ -207,8 +295,8 @@
               {/if}
 
               <div class="loc-leaf-row">
-                <span class="loc-leaf-icon">
-                  <Icon name={resolveContainerIconKey(containerNode.container.icon)} size={17} />
+                <span class="loc-leaf-icon fg-tone-badge" data-tone={containerTone ?? undefined}>
+                  <Icon name={resolveContainerIconKey(containerNode.container.icon)} size={16} />
                 </span>
                 <strong class="loc-leaf-name">{containerNode.container.name}</strong>
               </div>
@@ -263,9 +351,11 @@
             <span class="detail-label">Etiquetas</span>
             <div class="detail-tags">
               {#each liveItem.tags as tag}
+                {@const tagTone = store.getTagTone(tag)}
                 <button
                   type="button"
                   class="detail-tag-btn"
+                  data-tone={tagTone ?? undefined}
                   title={`Filtrar por #${tag}`}
                   onclick={() => void jumpToTag(tag)}
                 >
@@ -296,16 +386,22 @@
       </div>
 
       <footer class="dialog-footer detail-footer">
+        <button type="button" class="btn" onclick={requestClose}>
+          <Icon name="x" size={14} />
+          <span>Cerrar</span>
+        </button>
+        {#if onMove}
+          <button type="button" class="btn btn-soft" onclick={() => void switchToMove()}>
+            <Icon name="arrow-right-left" size={14} />
+            <span>Mover</span>
+          </button>
+        {/if}
         {#if onEdit}
-          <button type="button" class="btn" onclick={() => void switchToEdit()}>
+          <button type="button" class="btn btn-primary" onclick={() => void switchToEdit()}>
             <Icon name="pencil" size={14} />
             <span>Editar</span>
           </button>
         {/if}
-        <button type="button" class="btn btn-primary" onclick={requestClose}>
-          <Icon name="x" size={14} />
-          <span>Cerrar</span>
-        </button>
       </footer>
     </div>
   {/if}
@@ -383,20 +479,97 @@
     }
   }
 
-  /* Quantity + stock strip */
+  /* Quantity + stock strip (neutral when healthy, crimson only when out of stock) */
   .detail-stock-card {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    flex-direction: column;
+    gap: 10px;
     padding: 12px 14px;
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     background: var(--bg);
   }
 
+  .detail-stock-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .detail-qty-undo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 9px;
+    border-top: 1px solid var(--border);
+  }
+
+  .detail-qty-undo-info {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .detail-delta-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-elev);
+    color: var(--text);
+    font-size: 0.74rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .detail-delta-pill.positive {
+    border-color: var(--tone-emerald-border);
+    background: var(--tone-emerald-soft);
+    color: var(--tone-emerald);
+  }
+
+  .detail-delta-pill.danger {
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+
+  .detail-qty-undo-text {
+    font-size: 0.8rem;
+    font-weight: 540;
+    color: var(--muted);
+  }
+
+  .detail-undo-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 30px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  .detail-undo-btn:hover {
+    border-color: var(--accent);
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
   .detail-stock-card.zero {
-    border-color: color-mix(in srgb, var(--danger) 38%, var(--border));
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
   }
 
   .stock-readout {
@@ -407,8 +580,43 @@
 
   .stock-figure {
     display: flex;
-    align-items: baseline;
-    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .detail-qty-stepper {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .detail-qty-btn {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    display: grid;
+    place-items: center;
+  }
+
+  .detail-qty-btn:first-child {
+    border-right: 1px solid var(--border);
+  }
+
+  .detail-qty-btn:hover:not(:disabled) {
+    background: var(--surface-elev);
+  }
+
+  .detail-qty-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
   }
 
   .stock-num {
@@ -435,7 +643,8 @@
     gap: 5px;
     padding: 4px 10px;
     border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--success) 12%, transparent);
+    border: 1px solid var(--tone-emerald-border);
+    background: var(--tone-emerald-soft);
     color: var(--success);
     font-size: 0.78rem;
     font-weight: 600;
@@ -444,8 +653,9 @@
   }
 
   .stock-pill.zero {
-    background: color-mix(in srgb, var(--danger) 12%, transparent);
-    color: var(--danger);
+    border-color: var(--danger);
+    background: var(--danger);
+    color: var(--danger-text);
   }
 
   /* Sections */
@@ -491,9 +701,9 @@
     flex-direction: column;
     gap: 8px;
     padding: 12px 14px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--tone-border, var(--border));
     border-radius: var(--radius-md);
-    background: var(--bg);
+    background: var(--tone-soft, var(--bg));
   }
 
   .loc-trail {
@@ -529,21 +739,27 @@
   }
 
   .loc-leaf-icon {
-    display: inline-flex;
-    color: var(--accent);
-    margin-top: 2px;
+    width: 28px;
+    height: 28px;
     flex-shrink: 0;
   }
 
   .loc-leaf-icon.unassigned {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-elev);
     color: var(--muted);
+    display: inline-grid;
+    place-items: center;
   }
 
   .loc-leaf-name {
     font-size: 0.98rem;
     font-weight: 640;
     line-height: 1.32;
-    color: var(--accent);
+    padding-top: 3px;
+    color: var(--tone-fg, var(--text));
     overflow-wrap: anywhere;
   }
 
@@ -620,6 +836,17 @@
     margin-right: 1px;
   }
 
+  .detail-tag-btn[data-tone] {
+    border-color: var(--tone-border);
+    background: var(--tone-soft);
+    color: var(--tone-fg);
+  }
+
+  .detail-tag-btn[data-tone] .tag-hash {
+    color: var(--tone-fg);
+    opacity: 0.78;
+  }
+
   .detail-tag-btn:hover {
     border-color: var(--accent);
     background: var(--accent-soft);
@@ -628,6 +855,18 @@
 
   .detail-tag-btn:hover .tag-hash {
     color: var(--accent);
+  }
+
+  .detail-tag-btn[data-tone]:hover {
+    border-color: var(--tone-fg);
+    background: var(--tone-soft);
+    color: var(--tone-fg);
+    box-shadow: inset 0 0 0 1px var(--tone-fg);
+  }
+
+  .detail-tag-btn[data-tone]:hover .tag-hash {
+    color: var(--tone-fg);
+    opacity: 0.9;
   }
 
   /* Metadata footer inside body */
@@ -661,18 +900,29 @@
   }
 
   @media (pointer: coarse), (max-width: 767px) {
+    .detail-qty-btn {
+      width: 44px;
+      height: 44px;
+    }
+
     .inline-nav-btn {
-      min-height: 34px;
-      padding: 4px 8px;
+      min-height: 44px;
+      padding: 6px 10px;
     }
 
     .detail-tag-btn {
-      min-height: 36px;
+      min-height: 44px;
       padding: 6px 12px;
     }
 
     .loc-photo-btn {
-      min-height: 40px;
+      min-height: 44px;
+    }
+
+    .detail-undo-btn {
+      min-height: 44px;
+      padding: 6px 13px;
+      font-size: 0.85rem;
     }
   }
 </style>

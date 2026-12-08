@@ -70,6 +70,7 @@
   import Plug from '@lucide/svelte/icons/plug';
   import Plus from '@lucide/svelte/icons/plus';
   import Printer from '@lucide/svelte/icons/printer';
+  import Redo2 from '@lucide/svelte/icons/redo-2';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Refrigerator from '@lucide/svelte/icons/refrigerator';
   import Router from '@lucide/svelte/icons/router';
@@ -77,6 +78,7 @@
   import Screwdriver from '@lucide/svelte/icons/screwdriver';
   import Search from '@lucide/svelte/icons/search';
   import Settings from '@lucide/svelte/icons/settings';
+  import ShieldOff from '@lucide/svelte/icons/shield-off';
   import Shirt from '@lucide/svelte/icons/shirt';
   import ShoppingBag from '@lucide/svelte/icons/shopping-bag';
   import ShoppingBasket from '@lucide/svelte/icons/shopping-basket';
@@ -178,6 +180,7 @@
     plug: Plug,
     plus: Plus,
     printer: Printer,
+    'redo-2': Redo2,
     'refresh-cw': RefreshCw,
     refrigerator: Refrigerator,
     router: Router,
@@ -185,6 +188,7 @@
     screwdriver: Screwdriver,
     search: Search,
     settings: Settings,
+    'shield-off': ShieldOff,
     shirt: Shirt,
     'shopping-bag': ShoppingBag,
     'shopping-basket': ShoppingBasket,

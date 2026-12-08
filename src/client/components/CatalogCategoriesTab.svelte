@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveContainerTone, resolveIconTone } from '../../shared/colors';
   import { resolveContainerIconKey } from '../../shared/icons';
   import { normalizeSearch } from '../../shared/normalize';
   import { findMissingPresetCategories } from '../../shared/presets';
@@ -141,11 +142,15 @@
         {@const locNode = cat.defaultContainerId
           ? (store.containerIndex.byId.get(cat.defaultContainerId) ?? null)
           : null}
+        {@const catTone = resolveIconTone(cat.icon)}
+        {@const locTone = locNode
+          ? resolveContainerTone(locNode.container, store.containerIndex)
+          : null}
         <li class="cat-row">
           <div class="cat-row-top">
             <div class="cat-title-lead">
-              <span class="cat-icon">
-                <Icon name={resolveContainerIconKey(cat.icon)} size={16} />
+              <span class="cat-icon fg-tone-badge" data-tone={catTone}>
+                <Icon name={resolveContainerIconKey(cat.icon)} size={15} />
               </span>
               <div class="cat-title-line">
                 <strong class="cat-name">{cat.name}</strong>
@@ -173,6 +178,7 @@
                 <button
                   type="button"
                   class="loc-jump"
+                  data-tone={locTone ?? undefined}
                   title={`Ver ${locNode.breadcrumb} en Inventario`}
                   onclick={() => onSelectContainer(locNode.container.id)}
                 >
@@ -197,7 +203,7 @@
             {#if cat.defaultTags.length > 0}
               <div class="cat-tags" aria-label="Etiquetas predefinidas">
                 {#each cat.defaultTags as tag (tag)}
-                  <span class="tag-token">
+                  <span class="tag-token" data-tone={catTone}>
                     <span class="tag-hash" aria-hidden="true">#</span>{tag}
                   </span>
                 {/each}
@@ -280,6 +286,7 @@
 
   .filter-box:focus-within {
     border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
   }
 
   .filter-box input {
@@ -319,6 +326,7 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     background: var(--surface);
+    box-shadow: var(--shadow-surface);
     overflow: hidden;
   }
 
@@ -351,9 +359,8 @@
   }
 
   .cat-icon {
-    display: inline-flex;
-    color: var(--muted);
-    margin-top: 2px;
+    width: 28px;
+    height: 28px;
     flex-shrink: 0;
   }
 
@@ -361,7 +368,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding-left: 26px;
+    padding-left: 38px;
     min-width: 0;
   }
 
@@ -409,12 +416,13 @@
 
   .loc-icon {
     display: inline-flex;
+    color: var(--tone-fg, var(--muted));
     margin-top: 3px;
     flex-shrink: 0;
   }
 
   .loc-jump:hover {
-    color: var(--accent);
+    color: var(--tone-fg, var(--accent));
   }
 
   .loc-path {
@@ -454,6 +462,12 @@
     color: var(--muted);
     font-size: 0.77rem;
     font-weight: 500;
+  }
+
+  .tag-token[data-tone] {
+    border-color: var(--tone-border);
+    background: var(--tone-soft);
+    color: var(--tone-fg);
   }
 
   .tag-hash {

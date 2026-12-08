@@ -95,6 +95,64 @@ export async function closeDialogAnimated(dialog: HTMLDialogElement): Promise<vo
   }
 }
 
+export function supportsPopover(): boolean {
+  return (
+    typeof HTMLElement !== 'undefined' &&
+    Object.prototype.hasOwnProperty.call(HTMLElement.prototype, 'popover')
+  );
+}
+
+export async function hidePopoverAnimated(el: HTMLElement): Promise<void> {
+  if (!supportsPopover()) return;
+  if (!el.matches(':popover-open')) return;
+  if (!supportsTopLayerExit()) {
+    el.setAttribute('data-closing', '');
+    const animations = el.getAnimations({ subtree: true });
+    if (animations.length > 0) {
+      await Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise((r) => setTimeout(r, 260)),
+      ]);
+    }
+    if (!el.hasAttribute('data-closing')) return;
+    el.removeAttribute('data-closing');
+  }
+  if (el.matches(':popover-open')) {
+    el.hidePopover();
+  }
+}
+
+/**
+ * Announces status messages using native `document.ariaNotify()` when available,
+ * falling back to a persistent visually hidden ARIA live region.
+ */
+export function announceStatus(
+  message: string,
+  fallbackLiveEl?: HTMLElement | null,
+  priority: 'normal' | 'high' = 'normal',
+): void {
+  if (typeof document === 'undefined' || !message.trim()) return;
+  const docWithNotify = document as Document & {
+    ariaNotify?: (text: string, options?: { priority?: 'normal' | 'high' }) => void;
+  };
+  if (typeof docWithNotify.ariaNotify === 'function') {
+    try {
+      docWithNotify.ariaNotify(message, { priority });
+      return;
+    } catch {
+      // Fallback to ARIA live region below
+    }
+  }
+  if (fallbackLiveEl) {
+    fallbackLiveEl.textContent = '';
+    requestAnimationFrame(() => {
+      if (fallbackLiveEl) {
+        fallbackLiveEl.textContent = message;
+      }
+    });
+  }
+}
+
 /**
  * Svelte action attaching:
  * - Safari light-dismiss fallback when `closedby="any"` is unsupported.

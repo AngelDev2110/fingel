@@ -6,9 +6,14 @@
 
   let {
     inputEl = $bindable<HTMLInputElement | null>(null),
+    onFocusFirstResult,
   }: {
     inputEl?: HTMLInputElement | null;
+    onFocusFirstResult?: () => void;
   } = $props();
+
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   let focused = $state(false);
   let highlightedIndex = $state(0);
@@ -61,6 +66,17 @@
       }
     }
 
+    if (
+      !showTagMenu &&
+      (event.key === 'ArrowDown' || (event.key === 'Enter' && store.query.trim().length > 0))
+    ) {
+      if (store.visibleItems.length > 0 && onFocusFirstResult) {
+        event.preventDefault();
+        onFocusFirstResult();
+        return;
+      }
+    }
+
     if (event.key === 'Escape' && store.query) {
       event.preventDefault();
       store.query = '';
@@ -69,8 +85,8 @@
 </script>
 
 <div class="search-wrap">
-  <div class="search-bar" role="search">
-    <span class="search-icon">
+  <div class="search-bar" class:has-query={store.query.length > 0} role="search">
+    <span class="search-icon" class:active={focused || store.query.length > 0}>
       <Icon name="search" size={16} />
     </span>
     <label for="findgel-search-input" class="sr-only">
@@ -81,6 +97,13 @@
       bind:this={inputEl}
       bind:value={store.query}
       type="search"
+      role="combobox"
+      aria-expanded={showTagMenu}
+      aria-controls="findgel-search-tags"
+      aria-autocomplete="list"
+      aria-activedescendant={showTagMenu && tagMatches[safeIndex]
+        ? `findgel-search-tag-${safeIndex}`
+        : undefined}
       autocomplete="off"
       autocorrect="off"
       spellcheck="false"
@@ -115,23 +138,27 @@
         <Icon name="x" size={15} />
       </button>
     {:else}
-      <kbd class="kbd-hint" aria-hidden="true">Ctrl K</kbd>
+      <kbd class="kbd-hint" aria-hidden="true">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
     {/if}
   </div>
 
   {#if showTagMenu}
-    <div class="search-tag-menu" role="listbox" aria-label="Buscar por etiqueta">
+    <div
+      id="findgel-search-tags"
+      class="search-tag-menu"
+      role="listbox"
+      aria-label="Buscar por etiqueta"
+    >
       {#each tagMatches as match, idx (match.canonical)}
         <button
+          id={`findgel-search-tag-${idx}`}
           type="button"
           role="option"
           aria-selected={safeIndex === idx}
           class="search-tag-opt"
           class:highlighted={safeIndex === idx}
-          onmousedown={(e) => {
-            e.preventDefault();
-            pickTagSuggestion(match.tag);
-          }}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => pickTagSuggestion(match.tag)}
         >
           <span class="opt-lead">
             <Icon name="tag" size={13} />
@@ -160,18 +187,34 @@
     border-radius: var(--radius-md);
     border: 1px solid var(--border-control);
     background: var(--surface);
-    transition: border-color 120ms ease;
+    box-shadow: var(--shadow-surface);
+    transition:
+      border-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+
+  .search-bar:hover {
+    border-color: var(--text);
+  }
+
+  .search-bar.has-query {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border-control));
   }
 
   .search-bar:focus-within {
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
   }
 
   .search-icon {
     display: inline-flex;
     color: var(--muted);
     flex-shrink: 0;
+    transition: color 120ms ease;
+  }
+
+  .search-icon.active {
+    color: var(--accent);
   }
 
   .search-bar input {
@@ -263,8 +306,8 @@
     }
 
     .clear-btn {
-      width: 40px;
-      height: 40px;
+      width: 44px;
+      height: 44px;
     }
 
     .search-tag-opt {
@@ -280,7 +323,7 @@
   .kbd-hint {
     display: none;
     padding: 2px 6px;
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--bg);
     color: var(--muted);

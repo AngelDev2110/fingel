@@ -6,10 +6,14 @@
   import LoadingSpinner from './LoadingSpinner.svelte';
 
   let secret = $state('');
+  let showSecret = $state(false);
   let error = $state('');
+  let lockoutRemainingSec = $state(0);
   let loadingMode = $state<'passkey' | 'secret' | null>(null);
   let passkeyAvailable = $state(false);
+  let secretInputEl = $state<HTMLInputElement | null>(null);
   let autofillController = new AbortController();
+  let lockoutTimer: ReturnType<typeof setInterval> | null = null;
 
   async function armConditionalAutofill() {
     if (!store.authStatus?.hasPasskeys) return;
@@ -32,12 +36,19 @@
   onMount(() => {
     void getPasskeySupport().then((s) => {
       passkeyAvailable = s.supported;
+      if (!(store.authStatus?.hasPasskeys && s.supported)) {
+        secretInputEl?.focus();
+      }
     });
     void armConditionalAutofill();
   });
 
   onDestroy(() => {
     autofillController.abort();
+    if (lockoutTimer) {
+      clearInterval(lockoutTimer);
+      lockoutTimer = null;
+    }
   });
 
   async function handlePasskeyButton() {
@@ -56,16 +67,52 @@
     void armConditionalAutofill();
   }
 
+  function startLockoutCountdown(seconds: number | undefined) {
+    if (lockoutTimer) {
+      clearInterval(lockoutTimer);
+      lockoutTimer = null;
+    }
+    const initial = seconds && seconds > 0 ? Math.ceil(seconds) : 60;
+    lockoutRemainingSec = initial;
+    lockoutTimer = setInterval(() => {
+      if (lockoutRemainingSec <= 1) {
+        lockoutRemainingSec = 0;
+        error = '';
+        if (lockoutTimer) {
+          clearInterval(lockoutTimer);
+          lockoutTimer = null;
+        }
+      } else {
+        lockoutRemainingSec -= 1;
+      }
+    }, 1000);
+  }
+
+  function formatRetryWait(seconds: number | undefined): string {
+    if (!seconds || seconds <= 0) return 'unos minutos';
+    if (seconds < 60) return `${seconds} s`;
+    const mins = Math.floor(seconds / 60);
+    const remSec = seconds % 60;
+    if (remSec === 0) return mins === 1 ? '1 minuto' : `${mins} minutos`;
+    return `${mins} min ${remSec} s`;
+  }
+
   async function handleSecretSubmit(event: SubmitEvent) {
     event.preventDefault();
-    if (!secret.trim() || loadingMode !== null) return;
+    if (!secret.trim() || loadingMode !== null || lockoutRemainingSec > 0) return;
     error = '';
     loadingMode = 'secret';
-    const ok = await unlockWithSecret(secret.trim());
+    const res = await unlockWithSecret(secret.trim());
     loadingMode = null;
-    if (ok) {
+    if (res.ok) {
       secret = '';
+      lockoutRemainingSec = 0;
       await store.onAuthenticated();
+    } else if (res.error === 'TOO_MANY_ATTEMPTS') {
+      startLockoutCountdown(res.retryAfterSec);
+      error = 'Demasiados intentos fallidos.';
+    } else if (res.error === 'SECRET_LOGIN_DISABLED') {
+      error = 'El acceso con clave maestra está desactivado. Usa tu Passkey.';
     } else {
       error = 'Clave incorrecta. Intenta de nuevo.';
     }
@@ -112,37 +159,54 @@
       </div>
     {:else if store.authStatus?.ownerSecretConfigured ?? true}
       <form class="auth-form" onsubmit={(e) => void handleSecretSubmit(e)}>
-        <div class="field">
-          <label for="owner-username">Cuenta</label>
-          <!-- svelte-ignore a11y_autofocus -->
-          <input
-            id="owner-username"
-            class="input"
-            type="text"
-            value="owner@findgel.local"
-            autocomplete="username webauthn"
-            aria-describedby="auth-heading"
-            autofocus
-            readonly
-          />
-        </div>
+        <input
+          id="owner-username"
+          class="sr-only"
+          type="text"
+          value="owner@findgel.local"
+          autocomplete="username webauthn"
+          tabindex="-1"
+          aria-hidden="true"
+          readonly
+        />
 
         <div class="field">
           <label for="owner-secret">
             Clave maestra <span class="req" aria-hidden="true">*</span>
           </label>
-          <input
-            id="owner-secret"
-            class="input"
-            type="password"
-            bind:value={secret}
-            autocomplete="current-password"
-            placeholder="Escribe tu clave"
-            required
-          />
+          <div class="secret-input-wrap">
+            <input
+              id="owner-secret"
+              bind:this={secretInputEl}
+              class="input secret-input"
+              type={showSecret ? 'text' : 'password'}
+              bind:value={secret}
+              autocomplete="current-password"
+              placeholder="Escribe tu clave"
+              disabled={lockoutRemainingSec > 0}
+              required
+            />
+            <button
+              type="button"
+              class="secret-toggle"
+              aria-label={showSecret ? 'Ocultar clave' : 'Mostrar clave'}
+              aria-pressed={showSecret}
+              onclick={() => (showSecret = !showSecret)}
+            >
+              <Icon name="eye" size={16} />
+            </button>
+          </div>
         </div>
 
-        {#if error}
+        {#if lockoutRemainingSec > 0}
+          <p class="auth-error tabular" role="alert">
+            <Icon name="circle-alert" size={14} />
+            <span>
+              Demasiados intentos fallidos. Espera {formatRetryWait(lockoutRemainingSec)} para volver
+              a intentar.
+            </span>
+          </p>
+        {:else if error}
           <p class="auth-error" role="alert">
             <Icon name="circle-alert" size={14} />
             <span>{error}</span>
@@ -154,7 +218,7 @@
           class="btn full-btn"
           class:btn-primary={!(store.authStatus?.hasPasskeys && passkeyAvailable)}
           class:btn-soft={Boolean(store.authStatus?.hasPasskeys && passkeyAvailable)}
-          disabled={loadingMode !== null}
+          disabled={loadingMode !== null || lockoutRemainingSec > 0}
         >
           {#if loadingMode === 'secret'}
             <LoadingSpinner size={15} label="Verificando clave" />
@@ -203,10 +267,43 @@
     width: 34px;
     height: 34px;
     border-radius: var(--radius-sm);
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-text);
     display: grid;
     place-items: center;
+  }
+
+  .secret-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .secret-input {
+    padding-right: 44px;
+  }
+
+  .secret-toggle {
+    position: absolute;
+    right: 2px;
+    width: 38px;
+    height: 38px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    display: grid;
+    place-items: center;
+  }
+
+  .secret-toggle:hover,
+  .secret-toggle[aria-pressed='true'] {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
   }
 
   .auth-card h1 {
@@ -228,7 +325,7 @@
 
   .full-btn {
     width: 100%;
-    min-height: 42px;
+    min-height: 44px;
   }
 
   .divider {
@@ -261,7 +358,7 @@
     padding: 12px 14px;
     border-radius: var(--radius-md);
     border: 1px solid var(--border);
-    background: var(--surface-2);
+    background: var(--surface-elev);
     display: flex;
     flex-direction: column;
     gap: 6px;

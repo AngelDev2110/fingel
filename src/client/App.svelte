@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
+  import { resolveContainerTone } from '../shared/colors';
   import { resolveContainerIconKey } from '../shared/icons';
   import { tagCanonicalKey } from '../shared/presets';
   import type { Category, Container, Item } from '../shared/types';
@@ -20,15 +21,15 @@
   import ResultList from './components/ResultList.svelte';
   import SearchBar from './components/SearchBar.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
+  import ToastHost from './components/ToastHost.svelte';
   import { getMediaUrl } from './lib/api';
   import { bindVisualViewportKeyboardOffset } from './lib/ios';
   import { store } from './lib/store.svelte';
 
   let searchInputEl = $state<HTMLInputElement | null>(null);
+  let resultListRef = $state<ResultList | null>(null);
   let topSentinelEl = $state<HTMLDivElement | null>(null);
-  let searchAnchorEl = $state<HTMLDivElement | null>(null);
   let headerStuck = $state(false);
-  let searchOutOfView = $state(false);
   let showBackToTop = $state(false);
 
   let viewItem = $state<Item | null>(null);
@@ -44,12 +45,39 @@
   let catalogTab = $state<CatalogTab>('categories');
   let mobileTab = $state<'items' | 'containers'>('items');
 
+  const isMac =
+    typeof navigator !== 'undefined' &&
+    /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+  let showAllFilterTags = $state(false);
+
   let cleanupViewport: (() => void) | null = null;
 
   const selectedNode = $derived(
     store.selectedContainerId !== 'ALL' && store.selectedContainerId !== 'UNASSIGNED'
       ? (store.containerIndex.byId.get(store.selectedContainerId) ?? null)
       : null,
+  );
+
+  const selectedNodeTone = $derived(
+    selectedNode ? resolveContainerTone(selectedNode.container, store.containerIndex) : null,
+  );
+
+  const visibleFilterTags = $derived.by(() => {
+    const all = store.scopedUsedTags;
+    if (showAllFilterTags || all.length <= 4) return all.slice(0, 14);
+    const top = all.slice(0, 4);
+    if (store.selectedTag) {
+      const activeKey = tagCanonicalKey(store.selectedTag);
+      if (!top.some((e) => e.canonical === activeKey)) {
+        const activeEntry = all.find((e) => e.canonical === activeKey);
+        if (activeEntry) return [...top.slice(0, 3), activeEntry];
+      }
+    }
+    return top;
+  });
+
+  const hiddenFilterTagCount = $derived(
+    Math.max(0, Math.min(store.scopedUsedTags.length, 14) - visibleFilterTags.length),
   );
 
   const hasActiveFilter = $derived(
@@ -73,36 +101,55 @@
   // Quiet sync indicator: silent on fast (<250ms) delta syncs; clear and reassuring when slow, offline, or failing
   const syncNotice = $derived.by<{
     label: string;
-    kind: 'syncing' | 'warn';
+    kind: 'syncing' | 'warn' | 'error' | 'offline';
     title?: string;
   } | null>(() => {
     if (store.syncState === 'syncing' && store.showSyncIndicator) {
       return { label: 'Sincronizando...', kind: 'syncing', title: 'Sincronizando cambios...' };
     }
-    if (store.syncState === 'offline') {
+    if (store.syncState === 'error') {
+      const n = store.pendingOps.length;
       return {
-        label: 'Sin conexión · guardado aquí',
-        kind: 'warn',
+        label:
+          n > 0
+            ? `Error al sincronizar · ${n} pendiente${n === 1 ? '' : 's'} · Reintentar`
+            : 'Error al sincronizar · Reintentar',
+        kind: 'error',
+        title: store.lastSyncError || 'Toca para reintentar la sincronización.',
+      };
+    }
+    if (store.syncState === 'offline') {
+      const n = store.pendingOps.length;
+      return {
+        label:
+          n > 0
+            ? `Sin conexión · ${n} guardado${n === 1 ? '' : 's'} aquí`
+            : 'Sin conexión · guardado aquí',
+        kind: 'offline',
         title: 'Tus cambios se guardan en este dispositivo y se subirán al volver la red.',
       };
     }
     if (store.pendingOps.length > 0) {
       const n = store.pendingOps.length;
       return {
-        label: n === 1 ? '1 cambio pendiente' : `${n} pendientes`,
+        label: n === 1 ? '1 cambio pendiente' : `${n} cambios pendientes`,
         kind: 'warn',
         title: 'Toca para sincronizar los cambios pendientes ahora.',
       };
     }
-    if (store.syncState === 'error') {
-      return {
-        label: 'Error al sincronizar · Reintentar',
-        kind: 'warn',
-        title: store.lastSyncError || 'Toca para reintentar la sincronización.',
-      };
-    }
     return null;
   });
+
+  function handleSyncNoticeClick() {
+    if (store.syncState === 'offline') {
+      store.notify(
+        'Sin conexión. Tus cambios siguen seguros en este dispositivo y se subirán al volver la red.',
+        'info',
+      );
+      return;
+    }
+    void store.syncNow();
+  }
 
   function prefersReducedMotion(): boolean {
     return (
@@ -137,9 +184,6 @@
   function openInventory(nextMobileTab: 'items' | 'containers' = 'items') {
     activeView = 'inventory';
     mobileTab = nextMobileTab;
-    if (nextMobileTab === 'containers') {
-      searchOutOfView = false;
-    }
     scrollToTop();
   }
 
@@ -148,7 +192,6 @@
       catalogTab = subTab;
     }
     activeView = 'catalogs';
-    searchOutOfView = false;
     scrollToTop();
   }
 
@@ -167,28 +210,6 @@
       { threshold: 0 },
     );
     observer.observe(sentinel);
-    return () => observer.disconnect();
-  });
-
-  // Track when the search input scrolls behind the sticky header to expose 1-tap mobile search
-  $effect(() => {
-    const anchor = searchAnchorEl;
-    const isItemsView = activeView === 'inventory' && mobileTab === 'items';
-    if (!anchor || !isItemsView || typeof IntersectionObserver === 'undefined') {
-      searchOutOfView = false;
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (entry) {
-          searchOutOfView = !entry.isIntersecting && entry.boundingClientRect.bottom < 72;
-        }
-      },
-      { rootMargin: '-60px 0px 0px 0px', threshold: 0 },
-    );
-    observer.observe(anchor);
     return () => observer.disconnect();
   });
 
@@ -224,6 +245,24 @@
         });
       }
       return;
+    }
+
+    if (!isTyping && !hasOpenDialog && (event.metaKey || event.ctrlKey) && !event.altKey) {
+      const key = event.key.toLowerCase();
+      if (key === 'z' && !event.shiftKey) {
+        if (store.canUndo) {
+          event.preventDefault();
+          void store.undoLast();
+        }
+        return;
+      }
+      if ((key === 'z' && event.shiftKey) || (key === 'y' && !event.metaKey)) {
+        if (store.canRedo) {
+          event.preventDefault();
+          void store.redoLast();
+        }
+        return;
+      }
     }
 
     if (isTyping || hasOpenDialog || event.metaKey || event.ctrlKey || event.altKey) {
@@ -316,6 +355,23 @@
 
 {#if !store.booted}
   <AppSkeleton variant="full" delayMs={150} label="Cargando tu inventario..." />
+{:else if store.offlineWithoutCache}
+  <main class="offline-recovery-shell">
+    <div class="offline-recovery-card" role="alert">
+      <span class="offline-recovery-icon">
+        <Icon name="cloud-off" size={22} />
+      </span>
+      <h1>Sin conexión y sin copia local</h1>
+      <p class="muted">
+        Este dispositivo aún no tiene una copia descargada de tu inventario (o el navegador limpió
+        la caché). Conéctate a internet para cargar tus objetos.
+      </p>
+      <button type="button" class="btn btn-primary" onclick={() => void store.retryInit()}>
+        <Icon name="refresh-cw" size={15} />
+        <span>Reintentar conexión</span>
+      </button>
+    </div>
+  </main>
 {:else if store.authStatus && store.authStatus.authRequired && !store.authStatus.authenticated}
   <AuthGate />
 {:else}
@@ -344,13 +400,16 @@
               {#if syncNotice}
                 <button
                   type="button"
-                  class="sync-status"
-                  class:warn={syncNotice.kind === 'warn'}
+                  class="sync-status desktop-sync-pill"
+                  class:warn={syncNotice.kind === 'warn' || syncNotice.kind === 'offline'}
+                  class:err={syncNotice.kind === 'error'}
                   title={syncNotice.title}
-                  onclick={() => void store.syncNow()}
+                  onclick={handleSyncNoticeClick}
                 >
                   {#if syncNotice.kind === 'syncing'}
                     <LoadingSpinner size={12} tone="muted" label="Sincronizando cambios" />
+                  {:else if syncNotice.kind === 'error'}
+                    <Icon name="circle-alert" size={13} />
                   {:else}
                     <Icon name="cloud-off" size={13} />
                   {/if}
@@ -384,18 +443,30 @@
           </div>
 
           <div class="top-actions">
-            {#if activeView === 'inventory' && mobileTab === 'items' && searchOutOfView}
+            {#if store.canUndo}
               <button
                 type="button"
-                class="btn btn-soft top-btn mobile-quick-search"
-                class:has-query={store.query.trim().length > 0}
-                title="Ir al buscador"
-                onclick={() => void jumpToSearch()}
+                class="btn btn-ghost top-undo-btn"
+                title={`Deshacer: ${store.lastUndoLabel} (${isMac ? '⌘Z' : 'Ctrl+Z'})`}
+                aria-label={`Deshacer: ${store.lastUndoLabel}`}
+                onclick={() => void store.undoLast()}
               >
-                <Icon name="search" size={15} />
-                <span>Buscar</span>
+                <Icon name="undo-2" size={15} />
+                <span class="top-undo-label">Deshacer</span>
               </button>
             {/if}
+
+            <button
+              type="button"
+              class="btn top-btn mobile-catalogs-btn"
+              class:active={activeView === 'catalogs'}
+              aria-current={activeView === 'catalogs' ? 'page' : undefined}
+              title="Catálogos y plantillas"
+              onclick={() => openCatalogs()}
+            >
+              <Icon name="book-open" size={15} />
+              <span>Catálogos</span>
+            </button>
 
             <button
               type="button"
@@ -417,6 +488,25 @@
             </button>
           </div>
         </header>
+
+        {#if syncNotice}
+          <button
+            type="button"
+            class="mobile-sync-banner"
+            class:warn={syncNotice.kind === 'warn' || syncNotice.kind === 'offline'}
+            class:err={syncNotice.kind === 'error'}
+            onclick={handleSyncNoticeClick}
+          >
+            {#if syncNotice.kind === 'syncing'}
+              <LoadingSpinner size={12} tone="muted" label="Sincronizando cambios" />
+            {:else if syncNotice.kind === 'error'}
+              <Icon name="circle-alert" size={13} />
+            {:else}
+              <Icon name="cloud-off" size={13} />
+            {/if}
+            <span>{syncNotice.label}</span>
+          </button>
+        {/if}
 
         {#if store.initialSyncing}
           <div class="topbar-progress">
@@ -458,35 +548,42 @@
           </aside>
 
           <main class="main-col" class:mobile-hidden={mobileTab === 'containers'}>
-            <div bind:this={searchAnchorEl} class="search-anchor">
-              <SearchBar bind:inputEl={searchInputEl} />
+            <div class="search-anchor">
+              <SearchBar
+                bind:inputEl={searchInputEl}
+                onFocusFirstResult={() => resultListRef?.focusFirstResult()}
+              />
             </div>
 
-            {#if store.usedTags.length > 0 || store.outOfStockCount > 0 || store.selectedTag || store.onlyOutOfStock}
+            {#if store.scopedUsedTags.length > 0 || store.scopedOutOfStockCount > 0 || store.selectedTag || store.onlyOutOfStock}
               <div class="quick-filter-bar" role="region" aria-label="Filtros rápidos">
-                {#if store.outOfStockCount > 0 || store.onlyOutOfStock}
+                {#if store.scopedOutOfStockCount > 0 || store.onlyOutOfStock}
                   <button
                     type="button"
                     class="filter-chip stock-chip"
                     class:active={store.onlyOutOfStock}
+                    aria-pressed={store.onlyOutOfStock}
                     onclick={() => (store.onlyOutOfStock = !store.onlyOutOfStock)}
                   >
                     <span class="stock-chip-icon">
                       <Icon name="circle-alert" size={13} />
                     </span>
                     <span>Sin stock</span>
-                    <span class="chip-count">{store.outOfStockCount}</span>
+                    <span class="chip-count">{store.scopedOutOfStockCount}</span>
                   </button>
                 {/if}
 
-                {#each store.usedTags.slice(0, 14) as entry (entry.canonical)}
+                {#each visibleFilterTags as entry (entry.canonical)}
                   {@const isTagActive =
                     store.selectedTag !== null &&
                     tagCanonicalKey(store.selectedTag) === entry.canonical}
+                  {@const tagTone = store.getTagTone(entry.tag)}
                   <button
                     type="button"
                     class="filter-chip"
                     class:active={isTagActive}
+                    data-tone={tagTone ?? undefined}
+                    aria-pressed={isTagActive}
                     onclick={() => (store.selectedTag = isTagActive ? null : entry.tag)}
                   >
                     <Icon name="tag" size={12} />
@@ -494,6 +591,19 @@
                     <span class="chip-count">{entry.count}</span>
                   </button>
                 {/each}
+
+                {#if hiddenFilterTagCount > 0 || (showAllFilterTags && store.scopedUsedTags.length > 4)}
+                  <button
+                    type="button"
+                    class="filter-chip more-chip"
+                    aria-expanded={showAllFilterTags}
+                    onclick={() => (showAllFilterTags = !showAllFilterTags)}
+                  >
+                    <span>
+                      {showAllFilterTags ? 'Menos' : `Etiquetas (+${hiddenFilterTagCount})`}
+                    </span>
+                  </button>
+                {/if}
 
                 {#if store.selectedTag || store.onlyOutOfStock}
                   <button
@@ -514,7 +624,10 @@
             <div class="context-bar">
               <div class="context-title">
                 {#if selectedNode}
-                  <span class="context-icon">
+                  <span
+                    class="context-icon fg-tone-badge"
+                    data-tone={selectedNodeTone ?? undefined}
+                  >
                     <Icon name={resolveContainerIconKey(selectedNode.container.icon)} size={16} />
                   </span>
                   <div class="context-copy">
@@ -538,7 +651,7 @@
                     </div>
                   </div>
                 {:else if store.selectedContainerId === 'UNASSIGNED'}
-                  <span class="context-icon">
+                  <span class="context-icon fg-tone-badge" data-tone="slate">
                     <Icon name="inbox" size={16} />
                   </span>
                   <div class="context-copy">
@@ -557,7 +670,7 @@
                     </div>
                   </div>
                 {:else}
-                  <span class="context-icon">
+                  <span class="context-icon fg-tone-badge" data-tone="cobalt">
                     <Icon name="layers" size={16} />
                   </span>
                   <div class="context-copy">
@@ -619,6 +732,7 @@
             </div>
 
             <ResultList
+              bind:this={resultListRef}
               onViewItem={openViewItem}
               onMoveItem={openMoveItem}
               onQuickCreate={(prefill) => openAddItem(prefill ?? '')}
@@ -645,23 +759,24 @@
       <button
         type="button"
         class="mobile-tab-btn"
+        class:active={activeView === 'inventory' &&
+          mobileTab === 'items' &&
+          store.query.trim().length > 0}
+        onclick={() => void jumpToSearch()}
+      >
+        <Icon name="search" size={18} />
+        <span>Buscar</span>
+      </button>
+
+      <button
+        type="button"
+        class="mobile-tab-btn"
         class:active={activeView === 'inventory' && mobileTab === 'containers'}
         aria-current={activeView === 'inventory' && mobileTab === 'containers' ? 'page' : undefined}
         onclick={() => openInventory('containers')}
       >
         <Icon name="folder" size={18} />
         <span>Ubicaciones</span>
-      </button>
-
-      <button
-        type="button"
-        class="mobile-tab-btn"
-        class:active={activeView === 'catalogs'}
-        aria-current={activeView === 'catalogs' ? 'page' : undefined}
-        onclick={() => openCatalogs()}
-      >
-        <Icon name="book-open" size={18} />
-        <span>Catálogos</span>
       </button>
 
       <button type="button" class="btn btn-primary mobile-save-btn" onclick={() => openAddItem()}>
@@ -684,28 +799,7 @@
       </button>
     {/if}
 
-    {#if store.toast}
-      <div
-        class="toast"
-        class:error={store.toast.kind === 'error'}
-        class:success={store.toast.kind === 'success'}
-        role={store.toast.kind === 'error' ? 'alert' : 'status'}
-        aria-live={store.toast.kind === 'error' ? 'assertive' : 'polite'}
-      >
-        {#if store.toast.kind === 'success'}
-          <span class="toast-icon ok"><Icon name="check" size={14} /></span>
-        {:else if store.toast.kind === 'error'}
-          <span class="toast-icon err"><Icon name="circle-alert" size={14} /></span>
-        {/if}
-        <span>{store.toast.text}</span>
-        {#if store.toast.action}
-          <button type="button" class="toast-action" onclick={() => store.toast?.action?.run()}>
-            <Icon name="undo-2" size={13} />
-            <span>{store.toast.action.label}</span>
-          </button>
-        {/if}
-      </div>
-    {/if}
+    <ToastHost />
   </div>
 
   <AddItemSheet
@@ -713,11 +807,11 @@
     initialName={addPrefillName}
     initialContainerId={addPrefillContainerId}
     onPreviewPhoto={(preview) => (lightboxPhoto = preview)}
-    onManageCategories={() => openCatalogs('categories')}
   />
   <ItemDetailDialog
     bind:item={viewItem}
     onEdit={openEditItem}
+    onMove={(item) => (moveTarget = { kind: 'item', item })}
     onPreviewPhoto={openItemPhoto}
     onPreviewContainerPhoto={openContainerPhoto}
     onSelectContainer={(containerId) => {
@@ -743,6 +837,48 @@
     display: flex;
     flex-direction: column;
     overflow-x: clip;
+  }
+
+  .offline-recovery-shell {
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+  }
+
+  .offline-recovery-card {
+    width: min(390px, 100%);
+    padding: 24px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow-surface);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .offline-recovery-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-sm);
+    background: var(--tone-amber-soft);
+    color: var(--warn);
+    display: grid;
+    place-items: center;
+  }
+
+  .offline-recovery-card h1 {
+    margin: 0;
+    font-size: 1.12rem;
+    font-weight: 650;
+  }
+
+  .offline-recovery-card p {
+    margin: 0 0 4px;
+    font-size: 0.88rem;
+    line-height: 1.48;
   }
 
   .top-sentinel {
@@ -832,8 +968,8 @@
     width: 28px;
     height: 28px;
     border-radius: var(--radius-sm);
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-text);
     display: grid;
     place-items: center;
     flex-shrink: 0;
@@ -845,8 +981,52 @@
     letter-spacing: -0.015em;
   }
 
+  .desktop-sync-pill {
+    display: none;
+  }
+
+  @media (min-width: 768px) {
+    .desktop-sync-pill {
+      display: inline-flex;
+    }
+  }
+
+  .mobile-sync-banner {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px max(14px, env(safe-area-inset-right)) 6px max(14px, env(safe-area-inset-left));
+    border: none;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-weight: 550;
+    line-height: 1.3;
+    text-align: center;
+  }
+
+  .mobile-sync-banner.warn {
+    color: var(--warn);
+    background: var(--tone-amber-soft);
+    border-top-color: var(--tone-amber-border);
+  }
+
+  .mobile-sync-banner.err {
+    color: var(--danger);
+    background: var(--danger-soft);
+    border-top-color: var(--danger-border);
+  }
+
+  @media (min-width: 768px) {
+    .mobile-sync-banner {
+      display: none;
+    }
+  }
+
   .sync-status {
-    display: inline-flex;
     align-items: center;
     gap: 5px;
     min-width: 0;
@@ -867,7 +1047,14 @@
 
   .sync-status.warn {
     color: var(--warn);
-    border-color: color-mix(in srgb, var(--warn) 40%, var(--border));
+    border-color: var(--tone-amber-border);
+    background: var(--tone-amber-soft);
+  }
+
+  .sync-status.err {
+    color: var(--danger);
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
   }
 
   .top-actions {
@@ -883,7 +1070,7 @@
     font-size: 0.86rem;
   }
 
-  .mobile-quick-search.has-query {
+  .mobile-catalogs-btn.active {
     border-color: var(--accent);
     background: var(--accent-soft);
     color: var(--accent);
@@ -894,6 +1081,9 @@
   }
 
   @media (min-width: 768px) {
+    .mobile-catalogs-btn {
+      display: none;
+    }
     .desktop-nav {
       display: inline-flex;
       align-items: center;
@@ -928,10 +1118,10 @@
     }
 
     .desktop-nav-btn.active {
-      background: var(--surface);
+      background: var(--accent-soft);
       color: var(--accent);
       font-weight: 600;
-      box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
     }
 
     .top-actions {
@@ -940,10 +1130,6 @@
 
     .desktop-add {
       display: inline-flex;
-    }
-
-    .mobile-quick-search {
-      display: none;
     }
   }
 
@@ -1013,6 +1199,7 @@
       border-radius: var(--radius-md);
       border: 1px solid var(--border);
       background: var(--surface);
+      box-shadow: var(--shadow-surface);
     }
 
     .main-col,
@@ -1078,11 +1265,41 @@
     border-color: var(--border-strong);
   }
 
+  .filter-chip[data-tone] {
+    border-color: var(--tone-border);
+    background: var(--tone-soft);
+    color: var(--tone-fg);
+  }
+
+  .filter-chip[data-tone]:hover {
+    border-color: var(--tone-fg);
+    color: var(--tone-fg);
+  }
+
   .filter-chip.active {
     border-color: var(--accent);
     background: var(--accent-soft);
     color: var(--accent);
     font-weight: 600;
+  }
+
+  .filter-chip[data-tone].active {
+    border-color: var(--tone-fg);
+    background: var(--tone-soft);
+    color: var(--tone-fg);
+    box-shadow: inset 0 0 0 1px var(--tone-fg);
+    font-weight: 600;
+  }
+
+  .stock-chip {
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+
+  .stock-chip:hover {
+    border-color: var(--danger);
+    color: var(--danger);
   }
 
   .stock-chip-icon {
@@ -1092,8 +1309,12 @@
 
   .stock-chip.active {
     border-color: var(--danger);
-    background: color-mix(in srgb, var(--danger) 10%, var(--surface));
-    color: var(--danger);
+    background: var(--danger);
+    color: var(--danger-text);
+  }
+
+  .stock-chip.active .stock-chip-icon {
+    color: var(--danger-text);
   }
 
   .filter-chip.clear-chip {
@@ -1103,15 +1324,21 @@
 
   .chip-count {
     font-size: 0.74rem;
-    opacity: 0.78;
+    font-weight: 560;
     font-variant-numeric: tabular-nums;
   }
 
   @media (pointer: coarse), (max-width: 767px) {
     .filter-chip {
-      min-height: 36px;
-      padding: 5px 11px;
-      font-size: 0.83rem;
+      min-height: 44px;
+      padding: 6px 12px;
+      font-size: 0.84rem;
+    }
+
+    .scope-reset-btn {
+      min-height: 44px;
+      padding: 6px 11px;
+      font-size: 0.82rem;
     }
   }
 
@@ -1133,9 +1360,8 @@
   }
 
   .context-icon {
-    display: inline-flex;
-    color: var(--muted);
-    margin-top: 2px;
+    width: 30px;
+    height: 30px;
     flex-shrink: 0;
   }
 
@@ -1164,9 +1390,9 @@
 
   .context-title h1 {
     margin: 0;
-    font-size: 0.98rem;
-    font-weight: 630;
-    line-height: 1.3;
+    font-size: 1.12rem;
+    font-weight: 650;
+    line-height: 1.28;
     overflow-wrap: anywhere;
   }
 
@@ -1236,12 +1462,12 @@
 
   @media (pointer: coarse), (max-width: 767px) {
     .top-btn {
-      min-height: 40px;
+      min-height: 44px;
       padding: 6px 12px;
     }
 
     .btn-sm {
-      min-height: 40px;
+      min-height: 44px;
       padding: 6px 12px;
       font-size: 0.85rem;
     }
@@ -1341,12 +1567,22 @@
   }
 
   @media (min-width: 768px) {
-    .back-to-top,
-    .back-to-top.with-toast {
+    .back-to-top {
       right: max(22px, env(safe-area-inset-right));
       bottom: 22px;
       min-height: 36px;
       padding: 6px 12px;
+    }
+
+    .back-to-top.with-toast {
+      right: max(22px, env(safe-area-inset-right));
+      bottom: 74px;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .back-to-top.with-toast {
+      bottom: 22px;
     }
   }
 
@@ -1368,63 +1604,35 @@
     }
   }
 
-  .toast {
-    position: fixed;
-    left: 50%;
-    transform: translateX(-50%);
-    bottom: calc(74px + env(safe-area-inset-bottom));
-    z-index: 60;
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    padding: 9px 14px;
-    border-radius: var(--radius-md);
-    background: var(--surface);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-modal);
-    font-size: 0.86rem;
-    font-weight: 500;
-    max-width: min(92vw, 460px);
+  .top-undo-btn {
+    min-height: 36px;
+    padding: 5px 10px;
+    font-size: 0.84rem;
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+    background: var(--accent-soft);
+  }
+
+  .top-undo-btn:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  }
+
+  .top-undo-label {
+    display: none;
   }
 
   @media (min-width: 768px) {
-    .toast {
-      bottom: 22px;
+    .top-undo-label {
+      display: inline;
     }
   }
 
-  .toast.error {
-    border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
-    color: var(--danger);
-  }
-
-  .toast-icon {
-    display: inline-flex;
-    flex-shrink: 0;
-  }
-
-  .toast-icon.ok {
-    color: var(--success);
-  }
-
-  .toast-icon.err {
-    color: var(--danger);
-  }
-
-  .toast-action {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    border: none;
-    background: transparent;
-    padding: 2px 4px;
-    color: var(--accent);
-    font-weight: 600;
-    font-size: 0.84rem;
-    flex-shrink: 0;
-  }
-
-  .toast-action:hover {
-    text-decoration: underline;
+  @media (pointer: coarse), (max-width: 767px) {
+    .top-undo-btn {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 6px;
+    }
   }
 </style>

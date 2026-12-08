@@ -1,46 +1,100 @@
 :root {
   color-scheme: light dark;
 
-  /* Warm neutrals + single editorial cobalt accent */
-  --bg-light: #f7f6f2;
-  --bg-dark: #131312;
+  /* Warm tactile neutrals + editorial cobalt accent + 8 semantic wayfinding tones */
+  --bg-light: #f3f1ea;
+  --bg-dark: #10100f;
   --surface-light: #ffffff;
   --surface-dark: #1b1a18;
-  --surface-elev-light: #efede7;
-  --surface-elev-dark: #252420;
-  --border-light: #e3e0d8;
-  --border-dark: #2d2c28;
-  --border-strong-light: #cbc6bc;
-  --border-strong-dark: #403e38;
-  --border-control-light: #8a857b;
-  --border-control-dark: #6f6b62;
+  --surface-elev-light: #ebe7dd;
+  --surface-elev-dark: #262420;
+  --border-light: #dfdacf;
+  --border-dark: #302e29;
+  --border-strong-light: #c7c1b4;
+  --border-strong-dark: #45423b;
+  --border-control-light: #878176;
+  --border-control-dark: #716c62;
   --text-light: #181715;
-  --text-dark: #f1efe9;
-  --muted-light: #66625a;
-  --muted-dark: #9b968c;
+  --text-dark: #f2f0ea;
+  --muted-light: #625e56;
+  --muted-dark: #9f998f;
 
   --accent-light: #1d4ed8;
-  --accent-dark: #60a5fa;
+  --accent-dark: #6ca8ff;
   --accent-hover-light: #1e40af;
   --accent-hover-dark: #93c5fd;
-  --accent-soft-light: #eff4ff;
-  --accent-soft-dark: #182334;
+  --accent-soft-light: #e8efff;
+  --accent-soft-dark: #18263e;
   --accent-text-light: #ffffff;
-  --accent-text-dark: #0b1220;
+  --accent-text-dark: #09111f;
 
-  --success-light: #15803d;
-  --success-dark: #4ade80;
-  --danger-light: #b91c1c;
-  --danger-dark: #f87171;
+  --success-light: #157a4c;
+  --success-dark: #4cd996;
+  --danger-light: #be123c;
+  --danger-dark: #fb748b;
+  --danger-soft-light: #fdeaf0;
+  --danger-soft-dark: #331822;
+  --danger-border-light: #f3b5c7;
+  --danger-border-dark: #5c273a;
   --danger-text-light: #ffffff;
-  --danger-text-dark: #180909;
-  --warn-light: #b45309;
-  --warn-dark: #fbbf24;
+  --danger-text-dark: #1c080c;
+  --warn-light: #a84b08;
+  --warn-dark: #f5b841;
 
-  --scroll-track-light: #efede7;
-  --scroll-track-dark: #161614;
+  /* 7 non-alarm wayfinding tones (light & dark calibrated, WCAG AA >= 4.7:1) */
+  --tone-cobalt-light: #1d4ed8;
+  --tone-cobalt-soft-light: #e8efff;
+  --tone-cobalt-border-light: #bfcffb;
+  --tone-cobalt-dark: #6ca8ff;
+  --tone-cobalt-soft-dark: #18263e;
+  --tone-cobalt-border-dark: #2a426b;
+
+  --tone-teal-light: #0f766e;
+  --tone-teal-soft-light: #e4f5f3;
+  --tone-teal-border-light: #a7ddd7;
+  --tone-teal-dark: #45d4c8;
+  --tone-teal-soft-dark: #132c2b;
+  --tone-teal-border-dark: #214e4b;
+
+  --tone-emerald-light: #157a4c;
+  --tone-emerald-soft-light: #e5f6ed;
+  --tone-emerald-border-light: #a8dec1;
+  --tone-emerald-dark: #4cd996;
+  --tone-emerald-soft-dark: #132c20;
+  --tone-emerald-border-dark: #214f38;
+
+  --tone-amber-light: #a84b08;
+  --tone-amber-soft-light: #fef2d8;
+  --tone-amber-border-light: #f2cf8a;
+  --tone-amber-dark: #f5b841;
+  --tone-amber-soft-dark: #312512;
+  --tone-amber-border-dark: #57411c;
+
+  --tone-terracotta-light: #b9380c;
+  --tone-terracotta-soft-light: #fdebe3;
+  --tone-terracotta-border-light: #f2bda6;
+  --tone-terracotta-dark: #fb8f58;
+  --tone-terracotta-soft-dark: #331e14;
+  --tone-terracotta-border-dark: #5c3521;
+
+  --tone-plum-light: #7c22c8;
+  --tone-plum-soft-light: #f3e9fe;
+  --tone-plum-border-light: #d7bbf9;
+  --tone-plum-dark: #c68eff;
+  --tone-plum-soft-dark: #2a1d3a;
+  --tone-plum-border-dark: #4a3168;
+
+  --tone-slate-light: #475569;
+  --tone-slate-soft-light: #ecf0f5;
+  --tone-slate-border-light: #cbd5e1;
+  --tone-slate-dark: #a2b1c6;
+  --tone-slate-soft-dark: #202733;
+  --tone-slate-border-dark: #374357;
+
+  --scroll-track-light: #ebe7dd;
+  --scroll-track-dark: #151412;
   --scroll-thumb-light: #b8b3a8;
-  --scroll-thumb-dark: #3d3b36;
+  --scroll-thumb-dark: #3f3d37;
 
   --bg: var(--bg-light);
   --surface: var(--surface-light);
@@ -56,10 +110,34 @@
   --accent-text: var(--accent-text-light);
   --success: var(--success-light);
   --danger: var(--danger-light);
+  --danger-soft: var(--danger-soft-light);
+  --danger-border: var(--danger-border-light);
   --danger-text: var(--danger-text-light);
   --warn: var(--warn-light);
   --scroll-track: var(--scroll-track-light);
   --scroll-thumb: var(--scroll-thumb-light);
+
+  --tone-cobalt: var(--tone-cobalt-light);
+  --tone-cobalt-soft: var(--tone-cobalt-soft-light);
+  --tone-cobalt-border: var(--tone-cobalt-border-light);
+  --tone-teal: var(--tone-teal-light);
+  --tone-teal-soft: var(--tone-teal-soft-light);
+  --tone-teal-border: var(--tone-teal-border-light);
+  --tone-emerald: var(--tone-emerald-light);
+  --tone-emerald-soft: var(--tone-emerald-soft-light);
+  --tone-emerald-border: var(--tone-emerald-border-light);
+  --tone-amber: var(--tone-amber-light);
+  --tone-amber-soft: var(--tone-amber-soft-light);
+  --tone-amber-border: var(--tone-amber-border-light);
+  --tone-terracotta: var(--tone-terracotta-light);
+  --tone-terracotta-soft: var(--tone-terracotta-soft-light);
+  --tone-terracotta-border: var(--tone-terracotta-border-light);
+  --tone-plum: var(--tone-plum-light);
+  --tone-plum-soft: var(--tone-plum-soft-light);
+  --tone-plum-border: var(--tone-plum-border-light);
+  --tone-slate: var(--tone-slate-light);
+  --tone-slate-soft: var(--tone-slate-soft-light);
+  --tone-slate-border: var(--tone-slate-border-light);
 
   @media (prefers-color-scheme: dark) {
     --bg: var(--bg-dark);
@@ -76,10 +154,34 @@
     --accent-text: var(--accent-text-dark);
     --success: var(--success-dark);
     --danger: var(--danger-dark);
+    --danger-soft: var(--danger-soft-dark);
+    --danger-border: var(--danger-border-dark);
     --danger-text: var(--danger-text-dark);
     --warn: var(--warn-dark);
     --scroll-track: var(--scroll-track-dark);
     --scroll-thumb: var(--scroll-thumb-dark);
+
+    --tone-cobalt: var(--tone-cobalt-dark);
+    --tone-cobalt-soft: var(--tone-cobalt-soft-dark);
+    --tone-cobalt-border: var(--tone-cobalt-border-dark);
+    --tone-teal: var(--tone-teal-dark);
+    --tone-teal-soft: var(--tone-teal-soft-dark);
+    --tone-teal-border: var(--tone-teal-border-dark);
+    --tone-emerald: var(--tone-emerald-dark);
+    --tone-emerald-soft: var(--tone-emerald-soft-dark);
+    --tone-emerald-border: var(--tone-emerald-border-dark);
+    --tone-amber: var(--tone-amber-dark);
+    --tone-amber-soft: var(--tone-amber-soft-dark);
+    --tone-amber-border: var(--tone-amber-border-dark);
+    --tone-terracotta: var(--tone-terracotta-dark);
+    --tone-terracotta-soft: var(--tone-terracotta-soft-dark);
+    --tone-terracotta-border: var(--tone-terracotta-border-dark);
+    --tone-plum: var(--tone-plum-dark);
+    --tone-plum-soft: var(--tone-plum-soft-dark);
+    --tone-plum-border: var(--tone-plum-border-dark);
+    --tone-slate: var(--tone-slate-dark);
+    --tone-slate-soft: var(--tone-slate-soft-dark);
+    --tone-slate-border: var(--tone-slate-border-dark);
   }
 
   @supports (color: light-dark(white, black)) {
@@ -97,18 +199,55 @@
     --accent-text: light-dark(var(--accent-text-light), var(--accent-text-dark));
     --success: light-dark(var(--success-light), var(--success-dark));
     --danger: light-dark(var(--danger-light), var(--danger-dark));
+    --danger-soft: light-dark(var(--danger-soft-light), var(--danger-soft-dark));
+    --danger-border: light-dark(var(--danger-border-light), var(--danger-border-dark));
     --danger-text: light-dark(var(--danger-text-light), var(--danger-text-dark));
     --warn: light-dark(var(--warn-light), var(--warn-dark));
     --scroll-track: light-dark(var(--scroll-track-light), var(--scroll-track-dark));
     --scroll-thumb: light-dark(var(--scroll-thumb-light), var(--scroll-thumb-dark));
+
+    --tone-cobalt: light-dark(var(--tone-cobalt-light), var(--tone-cobalt-dark));
+    --tone-cobalt-soft: light-dark(var(--tone-cobalt-soft-light), var(--tone-cobalt-soft-dark));
+    --tone-cobalt-border: light-dark(
+      var(--tone-cobalt-border-light),
+      var(--tone-cobalt-border-dark)
+    );
+    --tone-teal: light-dark(var(--tone-teal-light), var(--tone-teal-dark));
+    --tone-teal-soft: light-dark(var(--tone-teal-soft-light), var(--tone-teal-soft-dark));
+    --tone-teal-border: light-dark(var(--tone-teal-border-light), var(--tone-teal-border-dark));
+    --tone-emerald: light-dark(var(--tone-emerald-light), var(--tone-emerald-dark));
+    --tone-emerald-soft: light-dark(var(--tone-emerald-soft-light), var(--tone-emerald-soft-dark));
+    --tone-emerald-border: light-dark(
+      var(--tone-emerald-border-light),
+      var(--tone-emerald-border-dark)
+    );
+    --tone-amber: light-dark(var(--tone-amber-light), var(--tone-amber-dark));
+    --tone-amber-soft: light-dark(var(--tone-amber-soft-light), var(--tone-amber-soft-dark));
+    --tone-amber-border: light-dark(var(--tone-amber-border-light), var(--tone-amber-border-dark));
+    --tone-terracotta: light-dark(var(--tone-terracotta-light), var(--tone-terracotta-dark));
+    --tone-terracotta-soft: light-dark(
+      var(--tone-terracotta-soft-light),
+      var(--tone-terracotta-soft-dark)
+    );
+    --tone-terracotta-border: light-dark(
+      var(--tone-terracotta-border-light),
+      var(--tone-terracotta-border-dark)
+    );
+    --tone-plum: light-dark(var(--tone-plum-light), var(--tone-plum-dark));
+    --tone-plum-soft: light-dark(var(--tone-plum-soft-light), var(--tone-plum-soft-dark));
+    --tone-plum-border: light-dark(var(--tone-plum-border-light), var(--tone-plum-border-dark));
+    --tone-slate: light-dark(var(--tone-slate-light), var(--tone-slate-dark));
+    --tone-slate-soft: light-dark(var(--tone-slate-soft-light), var(--tone-slate-soft-dark));
+    --tone-slate-border: light-dark(var(--tone-slate-border-light), var(--tone-slate-border-dark));
   }
 
   /* Strict 3-step radius scale */
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
-  --shadow-sticky: 0 4px 14px rgb(0 0 0 / 0.07);
-  --shadow-modal: 0 18px 42px rgb(0 0 0 / 0.22);
+  --shadow-surface: 0 1px 2px rgb(0 0 0 / 0.05);
+  --shadow-sticky: 0 4px 14px rgb(0 0 0 / 0.09);
+  --shadow-modal: 0 18px 42px rgb(0 0 0 / 0.28);
   --keyboard-offset: 0px;
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -202,7 +341,8 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
-summary:focus-visible {
+summary:focus-visible,
+.btn:has(> input.sr-only:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -232,7 +372,7 @@ summary:focus-visible {
     transform 80ms ease;
 }
 
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 767px) {
   .btn {
     min-height: 44px;
     padding: 8px 14px;
@@ -521,6 +661,59 @@ dialog.fg-dialog::backdrop {
 
 .muted {
   color: var(--muted);
+}
+
+/* Semantic tone binding for wayfinding badges, location markers, and category chips */
+[data-tone='cobalt'] {
+  --tone-fg: var(--tone-cobalt);
+  --tone-soft: var(--tone-cobalt-soft);
+  --tone-border: var(--tone-cobalt-border);
+}
+
+[data-tone='teal'] {
+  --tone-fg: var(--tone-teal);
+  --tone-soft: var(--tone-teal-soft);
+  --tone-border: var(--tone-teal-border);
+}
+
+[data-tone='emerald'] {
+  --tone-fg: var(--tone-emerald);
+  --tone-soft: var(--tone-emerald-soft);
+  --tone-border: var(--tone-emerald-border);
+}
+
+[data-tone='amber'] {
+  --tone-fg: var(--tone-amber);
+  --tone-soft: var(--tone-amber-soft);
+  --tone-border: var(--tone-amber-border);
+}
+
+[data-tone='terracotta'] {
+  --tone-fg: var(--tone-terracotta);
+  --tone-soft: var(--tone-terracotta-soft);
+  --tone-border: var(--tone-terracotta-border);
+}
+
+[data-tone='plum'] {
+  --tone-fg: var(--tone-plum);
+  --tone-soft: var(--tone-plum-soft);
+  --tone-border: var(--tone-plum-border);
+}
+
+[data-tone='slate'] {
+  --tone-fg: var(--tone-slate);
+  --tone-soft: var(--tone-slate-soft);
+  --tone-border: var(--tone-slate-border);
+}
+
+.fg-tone-badge {
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--tone-soft, var(--surface-elev));
+  color: var(--tone-fg, var(--muted));
+  border: 1px solid var(--tone-border, var(--border));
+  flex-shrink: 0;
 }
 
 .sr-only {

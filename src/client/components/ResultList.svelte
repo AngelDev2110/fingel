@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveContainerTone, type ColorToneKey } from '../../shared/colors';
   import { resolveContainerIconKey } from '../../shared/icons';
   import { tagCanonicalKey } from '../../shared/presets';
   import type { Item } from '../../shared/types';
@@ -24,6 +25,29 @@
 
   let renderLimit = $state(PAGE_SIZE);
   let sentinelEl = $state<HTMLDivElement | null>(null);
+  let listEl = $state<HTMLUListElement | null>(null);
+
+  export function focusFirstResult(): void {
+    const first = listEl?.querySelector<HTMLButtonElement>('button.item-name');
+    first?.focus();
+  }
+
+  function handleListKeydown(event: KeyboardEvent) {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || !active.classList.contains('item-name') || !listEl) return;
+
+    const buttons = [...listEl.querySelectorAll<HTMLButtonElement>('button.item-name')];
+    const idx = buttons.indexOf(active as HTMLButtonElement);
+    if (idx === -1) return;
+
+    const nextIdx = event.key === 'ArrowDown' ? idx + 1 : idx - 1;
+    const target = buttons[nextIdx];
+    if (target) {
+      event.preventDefault();
+      target.focus();
+    }
+  }
 
   // Reset rendered window cleanly whenever the active filter or search changes
   $effect(() => {
@@ -61,18 +85,21 @@
     ancestors: string[];
     leaf: string;
     unassigned: boolean;
+    tone: ColorToneKey | null;
   } {
     if (!containerId) {
-      return { ancestors: [], leaf: 'Sin asignar', unassigned: true };
+      return { ancestors: [], leaf: 'Sin asignar', unassigned: true, tone: null };
     }
-    const parts = store.containerIndex.byId.get(containerId)?.breadcrumbParts;
-    if (!parts || parts.length === 0) {
-      return { ancestors: [], leaf: 'Sin asignar', unassigned: true };
+    const node = store.containerIndex.byId.get(containerId);
+    const parts = node?.breadcrumbParts;
+    if (!node || !parts || parts.length === 0) {
+      return { ancestors: [], leaf: 'Sin asignar', unassigned: true, tone: null };
     }
     return {
       ancestors: parts.slice(0, -1),
       leaf: parts[parts.length - 1] ?? 'Sin asignar',
       unassigned: false,
+      tone: resolveContainerTone(node.container, store.containerIndex),
     };
   }
 
@@ -103,16 +130,41 @@
         <span>Limpiar filtros</span>
       </button>
     {:else if store.query.trim().length > 0}
-      <p class="empty-title">Sin coincidencias para "{store.query.trim()}"</p>
-      <p class="muted empty-sub">Puedes guardarlo directamente con este nombre.</p>
-      <button
-        type="button"
-        class="btn btn-primary"
-        onclick={() => onQuickCreate(store.query.trim())}
-      >
-        <Icon name="plus" size={15} />
-        <span>Guardar "{store.query.trim()}"</span>
-      </button>
+      {#if store.selectedContainerId !== 'ALL' && store.globalQueryMatchCount > 0}
+        <p class="empty-title">
+          Sin coincidencias para "{store.query.trim()}" en esta ubicación
+        </p>
+        <p class="muted empty-sub">
+          {store.globalQueryMatchCount === 1
+            ? 'Hay 1 coincidencia en otra ubicación de tu inventario.'
+            : `Hay ${store.globalQueryMatchCount} coincidencias en el resto de tu inventario.`}
+        </p>
+        <div class="empty-actions">
+          <button
+            type="button"
+            class="btn btn-primary"
+            onclick={() => (store.selectedContainerId = 'ALL')}
+          >
+            <Icon name="search" size={15} />
+            <span>Buscar en todo el inventario ({store.globalQueryMatchCount})</span>
+          </button>
+          <button type="button" class="btn" onclick={() => onQuickCreate(store.query.trim())}>
+            <Icon name="plus" size={15} />
+            <span>Guardar "{store.query.trim()}" aquí</span>
+          </button>
+        </div>
+      {:else}
+        <p class="empty-title">Sin coincidencias para "{store.query.trim()}"</p>
+        <p class="muted empty-sub">Puedes guardarlo directamente con este nombre.</p>
+        <button
+          type="button"
+          class="btn btn-primary"
+          onclick={() => onQuickCreate(store.query.trim())}
+        >
+          <Icon name="plus" size={15} />
+          <span>Guardar "{store.query.trim()}"</span>
+        </button>
+      {/if}
     {:else if store.activeItems.length === 0}
       <p class="empty-title">Sin objetos todavía</p>
       <p class="muted empty-sub">
@@ -132,11 +184,15 @@
     {/if}
   </div>
 {:else}
-  <ul class="item-surface" aria-label="Objetos en inventario">
+  <ul bind:this={listEl} class="item-surface" aria-label="Objetos en inventario">
     {#each displayedItems as item (item.id)}
       {@const loc = getLocationMeta(item.containerId)}
       {@const isOutOfStock = item.quantity === 0}
-      <li class="item-row" class:out-of-stock={isOutOfStock}>
+      <li
+        class="item-row"
+        class:out-of-stock={isOutOfStock}
+        class:just-adjusted={store.lastAdjustedItemId === item.id}
+      >
         <div class="item-lead">
           {#if item.imageKey}
             <button
@@ -158,7 +214,12 @@
 
           <div class="item-main">
             <div class="item-title-line">
-              <button type="button" class="item-name" onclick={() => onViewItem(item)}>
+              <button
+                type="button"
+                class="item-name"
+                onclick={() => onViewItem(item)}
+                onkeydown={handleListKeydown}
+              >
                 {item.name}
               </button>
               {#if isOutOfStock}
@@ -174,6 +235,7 @@
                 type="button"
                 class="loc-link"
                 class:unassigned={loc.unassigned}
+                data-tone={loc.tone ?? undefined}
                 title={`Filtrar por ${loc.ancestors.length > 0 ? `${loc.ancestors.join(' / ')} / ` : ''}${loc.leaf}`}
                 onclick={() => {
                   store.selectedContainerId = item.containerId ?? 'UNASSIGNED';
@@ -203,20 +265,18 @@
             {#if item.tags.length > 0}
               <div class="item-tags">
                 {#each item.tags as tag}
+                  {@const isTagSelected =
+                    store.selectedTag !== null &&
+                    tagCanonicalKey(store.selectedTag) === tagCanonicalKey(tag)}
+                  {@const tagTone = store.getTagTone(tag)}
                   <button
                     type="button"
                     class="tag-btn"
-                    class:active={store.selectedTag !== null &&
-                      tagCanonicalKey(store.selectedTag) === tagCanonicalKey(tag)}
+                    class:active={isTagSelected}
+                    data-tone={tagTone ?? undefined}
+                    aria-pressed={isTagSelected}
                     onclick={() => {
-                      if (
-                        store.selectedTag &&
-                        tagCanonicalKey(store.selectedTag) === tagCanonicalKey(tag)
-                      ) {
-                        store.selectedTag = null;
-                      } else {
-                        store.selectedTag = tag;
-                      }
+                      store.selectedTag = isTagSelected ? null : tag;
                     }}
                   >
                     <span class="tag-hash" aria-hidden="true">#</span>{tag}
@@ -232,6 +292,7 @@
             <div
               class="qty-stepper"
               class:zero={isOutOfStock}
+              role="group"
               aria-label={`Cantidad de ${item.name}${item.unit ? ` (${item.unit})` : ''}`}
             >
               <button
@@ -239,7 +300,7 @@
                 class="qty-btn"
                 aria-label={`Restar 1 a ${item.name}`}
                 disabled={item.quantity <= 0}
-                onclick={() => void store.adjustQuantity(item.id, -1)}
+                onclick={() => void store.adjustQuantity(item.id, -1, { source: 'list' })}
               >
                 <Icon name="minus" size={14} />
               </button>
@@ -248,7 +309,7 @@
                 type="button"
                 class="qty-btn"
                 aria-label={`Sumar 1 a ${item.name}`}
-                onclick={() => void store.adjustQuantity(item.id, 1)}
+                onclick={() => void store.adjustQuantity(item.id, 1, { source: 'list' })}
               >
                 <Icon name="plus" size={14} />
               </button>
@@ -256,8 +317,6 @@
 
             {#if item.unit}
               <span class="qty-unit">{item.unit}</span>
-            {:else if isOutOfStock}
-              <span class="qty-unit zero">agotado</span>
             {/if}
           </div>
 
@@ -310,6 +369,13 @@
     max-width: 34ch;
   }
 
+  .empty-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+
   .item-surface {
     list-style: none;
     margin: 0;
@@ -317,6 +383,7 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     background: var(--surface);
+    box-shadow: var(--shadow-surface);
     overflow: hidden;
     container-type: inline-size;
     container-name: item-list;
@@ -331,7 +398,9 @@
     padding: 14px 16px;
     border-bottom: 1px solid var(--border);
     cursor: pointer;
-    transition: background-color 110ms ease;
+    transition:
+      background-color 220ms ease,
+      box-shadow 220ms ease;
     content-visibility: auto;
     contain-intrinsic-size: auto 104px;
   }
@@ -342,6 +411,11 @@
 
   .item-row:hover {
     background: color-mix(in srgb, var(--surface-elev) 58%, transparent);
+  }
+
+  .item-row.just-adjusted {
+    background: color-mix(in srgb, var(--accent-soft) 72%, var(--surface));
+    box-shadow: inset 3px 0 0 var(--accent);
   }
 
   .item-row:active:not(:has(button:not(.item-name):active)) {
@@ -449,9 +523,10 @@
   .stock-flag {
     display: inline-flex;
     align-items: center;
-    padding: 1px 6px;
+    padding: 1px 7px;
     border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--danger) 11%, transparent);
+    border: 1px solid var(--danger-border);
+    background: var(--danger-soft);
     color: var(--danger);
     font-size: 0.72rem;
     font-weight: 600;
@@ -494,12 +569,18 @@
   .loc-icon {
     display: inline-flex;
     align-items: center;
-    color: var(--accent);
-    margin-top: 2px;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: var(--radius-sm);
+    background: var(--tone-soft, var(--surface-elev));
+    color: var(--tone-fg, var(--muted));
+    margin-top: 1px;
     flex-shrink: 0;
   }
 
   .loc-link.unassigned .loc-icon {
+    background: var(--surface-elev);
     color: var(--muted);
   }
 
@@ -520,8 +601,12 @@
   }
 
   .loc-leaf {
+    color: var(--tone-fg, var(--text));
+    font-weight: 620;
+  }
+
+  .loc-link:not([data-tone]):not(.unassigned):hover .loc-leaf {
     color: var(--accent);
-    font-weight: 600;
   }
 
   .loc-link.unassigned .loc-leaf {
@@ -579,6 +664,17 @@
     border-color: var(--border-strong);
   }
 
+  .tag-btn[data-tone] {
+    border-color: var(--tone-border);
+    background: var(--tone-soft);
+    color: var(--tone-fg);
+  }
+
+  .tag-btn[data-tone]:hover {
+    border-color: var(--tone-fg);
+    color: var(--tone-fg);
+  }
+
   .tag-btn.active {
     border-color: var(--accent);
     background: var(--accent-soft);
@@ -586,8 +682,17 @@
     font-weight: 600;
   }
 
+  .tag-btn[data-tone].active {
+    border-color: var(--tone-fg);
+    background: var(--tone-soft);
+    color: var(--tone-fg);
+    box-shadow: inset 0 0 0 1px var(--tone-fg);
+    font-weight: 600;
+  }
+
+  .tag-btn[data-tone] .tag-hash,
   .tag-btn.active .tag-hash {
-    opacity: 0.85;
+    opacity: 0.82;
   }
 
   /* Action side: Quantity (+ Unit directly underneath) & Move */
@@ -621,7 +726,8 @@
   }
 
   .qty-stepper.zero {
-    border-color: color-mix(in srgb, var(--danger) 48%, var(--border-control));
+    border-color: var(--danger-border);
+    background: var(--danger-soft);
   }
 
   .qty-btn {
@@ -679,11 +785,6 @@
     text-align: center;
     max-width: 112px;
     overflow-wrap: anywhere;
-  }
-
-  .qty-unit.zero {
-    color: var(--danger);
-    font-weight: 600;
   }
 
   .move-btn {
@@ -769,15 +870,21 @@
       font-size: 0.88rem;
     }
 
+    .loc-link {
+      min-height: 36px;
+      align-items: center;
+      padding: 4px 0;
+    }
+
     .item-tags {
       gap: 6px;
-      margin-top: 6px;
+      margin-top: 4px;
     }
 
     .tag-btn {
-      min-height: 28px;
-      padding: 3px 9px;
-      font-size: 0.78rem;
+      min-height: 36px;
+      padding: 5px 10px;
+      font-size: 0.8rem;
     }
   }
 </style>

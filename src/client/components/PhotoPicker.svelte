@@ -110,7 +110,7 @@
   const phaseLabel = $derived.by(() => {
     if (!uploading) return '';
     if (uploadPhase === 'compressing') return 'Preparando foto...';
-    if (uploadPhase === 'saving') return 'Guardando en Cloudflare...';
+    if (uploadPhase === 'saving') return 'Guardando foto...';
     if (uploadPercent !== undefined && uploadPercent > 0) {
       return `Subiendo foto... ${uploadPercent}%`;
     }
@@ -295,7 +295,7 @@
               <input
                 type="file"
                 accept="image/*"
-                hidden
+                class="sr-only"
                 onchange={(e) => void handleFileChange(e)}
               />
             </label>
@@ -320,7 +320,7 @@
           type="file"
           accept="image/*"
           capture="environment"
-          hidden
+          class="sr-only"
           onchange={(e) => void handleFileChange(e)}
         />
       </label>
@@ -329,7 +329,12 @@
         <Icon name="image" size={15} />
         <span class="mobile-label">Galería</span>
         <span class="desktop-label">Agregar foto</span>
-        <input type="file" accept="image/*" hidden onchange={(e) => void handleFileChange(e)} />
+        <input
+          type="file"
+          accept="image/*"
+          class="sr-only"
+          onchange={(e) => void handleFileChange(e)}
+        />
       </label>
     </div>
   {:else}

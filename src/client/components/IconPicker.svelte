@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveIconTone } from '../../shared/colors';
   import {
     CONTAINER_ICON_GROUPS,
     CONTAINER_ICON_OPTIONS,
@@ -26,6 +27,7 @@
   const selectedOption = $derived(
     CONTAINER_ICON_OPTIONS.find((opt) => opt.key === value) ?? CONTAINER_ICON_OPTIONS[0],
   );
+  const selectedTone = $derived(resolveIconTone(selectedOption.key));
 
   const filteredOptions = $derived.by(() => {
     const q = normalizeSearch(query);
@@ -49,7 +51,7 @@
 <div class="field icon-picker" role="group" aria-labelledby={labelId}>
   <div class="picker-head">
     <span id={labelId} class="field-label">{label}</span>
-    <span class="selected-preview" title={selectedOption.label}>
+    <span class="selected-preview" data-tone={selectedTone} title={selectedOption.label}>
       <Icon name={selectedOption.key} size={14} />
       <span>{selectedOption.label}</span>
     </span>
@@ -124,7 +126,13 @@
       {:else}
         <div class="icon-grid" role="radiogroup" aria-labelledby={labelId}>
           {#each filteredOptions as opt (opt.key)}
-            <label title={opt.label} class="icon-opt" class:selected={value === opt.key}>
+            {@const optTone = resolveIconTone(opt.key)}
+            <label
+              title={opt.label}
+              class="icon-opt"
+              class:selected={value === opt.key}
+              data-tone={optTone}
+            >
               <input
                 type="radio"
                 class="sr-only"
@@ -171,8 +179,8 @@
     gap: 5px;
     min-width: 0;
     font-size: 0.79rem;
-    font-weight: 550;
-    color: var(--accent);
+    font-weight: 560;
+    color: var(--tone-fg, var(--accent));
   }
 
   .selected-preview span {
@@ -202,6 +210,14 @@
     min-height: 36px;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
+    transition:
+      border-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+
+  .picker-search:focus-within {
+    border-bottom-color: var(--accent);
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 32%, transparent);
   }
 
   .picker-search input {
@@ -326,14 +342,15 @@
   }
 
   .icon-opt:hover {
-    color: var(--text);
-    border-color: var(--border-strong);
+    color: var(--tone-fg, var(--text));
+    border-color: var(--tone-border, var(--border-strong));
+    background: var(--tone-soft, var(--surface));
   }
 
   .icon-opt.selected {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent);
+    border-color: var(--tone-fg, var(--accent));
+    background: var(--tone-soft, var(--accent-soft));
+    color: var(--tone-fg, var(--accent));
   }
 
   .picker-empty {
@@ -357,11 +374,12 @@
 
   .reset-link:hover {
     text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   @media (pointer: coarse), (max-width: 767px) {
     .picker-search {
-      min-height: 42px;
+      min-height: 44px;
     }
 
     .picker-search input {

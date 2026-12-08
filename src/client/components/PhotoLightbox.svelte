@@ -341,6 +341,7 @@
 
   .retry-inline:hover {
     text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   .lightbox-fallback {

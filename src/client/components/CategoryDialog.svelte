@@ -202,14 +202,19 @@
           {:else}
             <div class="confirm-row">
               <span class="muted">¿Eliminar esta categoría? Tus objetos no se borran.</span>
-              <button
-                type="button"
-                class="btn btn-danger-solid"
-                onclick={() => void handleDelete()}
-              >
-                <Icon name="trash-2" size={14} />
-                <span>Sí, eliminar</span>
-              </button>
+              <div class="confirm-btns">
+                <button type="button" class="btn" onclick={() => (confirmDelete = false)}>
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-danger-solid"
+                  onclick={() => void handleDelete()}
+                >
+                  <Icon name="trash-2" size={14} />
+                  <span>Sí, eliminar</span>
+                </button>
+              </div>
             </div>
           {/if}
         </div>
@@ -248,7 +253,14 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: space-between;
     gap: 8px;
     font-size: 0.84rem;
+  }
+
+  .confirm-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 </style>

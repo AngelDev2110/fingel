@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveContainerTone } from '../../shared/colors';
   import { resolveContainerIconKey } from '../../shared/icons';
   import { getDescendantIds, type ContainerNode } from '../../shared/tree';
   import type { Container } from '../../shared/types';
@@ -26,6 +27,7 @@
 
   const isSelected = $derived(store.selectedContainerId === node.container.id);
   const iconName = $derived(resolveContainerIconKey(node.container.icon));
+  const tone = $derived(resolveContainerTone(node.container, store.containerIndex));
   const fullPathLabel = $derived(node.breadcrumbParts.join(' / '));
   const parentName = $derived(
     node.depth >= 5 ? (node.breadcrumbParts[node.breadcrumbParts.length - 2] ?? '') : '',
@@ -48,7 +50,7 @@
 </script>
 
 <li class="tree-item">
-  <div class="tree-row" class:selected={isSelected}>
+  <div class="tree-row" class:selected={isSelected} data-tone={tone ?? undefined}>
     {#if node.children.length > 0}
       <button
         type="button"
@@ -78,8 +80,8 @@
         onSelectDone?.();
       }}
     >
-      <span class="node-icon">
-        <Icon name={iconName} size={14} />
+      <span class="node-icon" class:root-badge={node.depth === 0} data-tone={tone}>
+        <Icon name={iconName} size={node.depth === 0 ? 14 : 13} />
       </span>
       <span class="node-label">
         <span class="node-name">{node.container.name}</span>
@@ -162,7 +164,7 @@
   }
 
   .tree-row.selected {
-    background: var(--accent-soft);
+    background: var(--tone-soft, var(--accent-soft));
   }
 
   .chevron-btn,
@@ -196,15 +198,28 @@
   }
 
   .node-icon {
-    display: inline-flex;
+    width: 22px;
+    height: 22px;
+    border-radius: var(--radius-sm);
+    background: var(--tone-soft, transparent);
+    color: var(--tone-fg, var(--muted));
+    display: inline-grid;
+    place-items: center;
     flex-shrink: 0;
-    color: var(--muted);
+  }
+
+  .node-icon.root-badge {
+    border: 1px solid var(--tone-border, transparent);
   }
 
   .tree-row.selected .node-icon,
   .tree-row.selected .node-name,
   .tree-row.selected .node-count {
-    color: var(--accent);
+    color: var(--tone-fg, var(--accent));
+  }
+
+  .tree-row.selected .node-name {
+    font-weight: 600;
   }
 
   .node-label {
@@ -289,7 +304,7 @@
     }
 
     .tree-row.selected .node-actions {
-      background: var(--accent-soft);
+      background: var(--tone-soft, var(--accent-soft));
     }
 
     .tree-row:hover .node-actions,
@@ -328,6 +343,11 @@
     .node-select {
       min-height: 44px;
       padding: 8px 4px;
+    }
+
+    .node-icon {
+      width: 26px;
+      height: 26px;
     }
 
     .node-name {

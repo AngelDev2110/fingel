@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveContainerTone, resolveIconTone } from '../../shared/colors';
   import { resolveContainerIconKey } from '../../shared/icons';
   import { normalizeSearch } from '../../shared/normalize';
   import { suggestForItemName } from '../../shared/suggest';
@@ -100,10 +101,16 @@
           Escribe al menos 3 letras para evaluar las reglas y el historial.
         </p>
       {:else if probeResult}
-        <div class="probe-result" role="status" aria-live="polite">
+        {@const probeTone = probeResult.category
+          ? resolveIconTone(probeResult.category.icon)
+          : 'cobalt'}
+        {@const probeLocTone = probeResult.containerNode
+          ? resolveContainerTone(probeResult.containerNode.container, store.containerIndex)
+          : null}
+        <div class="probe-result" data-tone={probeTone} role="status" aria-live="polite">
           <div class="probe-result-head">
             <div class="probe-match-lead">
-              <span class="probe-match-icon">
+              <span class="probe-match-icon fg-tone-badge" data-tone={probeTone}>
                 <Icon
                   name={probeResult.category
                     ? resolveContainerIconKey(probeResult.category.icon)
@@ -142,6 +149,7 @@
                 <button
                   type="button"
                   class="detail-link"
+                  data-tone={probeLocTone ?? undefined}
                   onclick={() =>
                     probeResult.containerNode &&
                     onSelectContainer(probeResult.containerNode.container.id)}
@@ -217,11 +225,12 @@
     {:else}
       <ul class="list-surface" aria-label="Palabras clave por categoría">
         {#each store.activeCategories as cat (cat.id)}
+          {@const catTone = resolveIconTone(cat.icon)}
           <li class="rule-row">
             <div class="rule-row-top">
               <div class="rule-lead">
-                <span class="row-icon">
-                  <Icon name={resolveContainerIconKey(cat.icon)} size={15} />
+                <span class="row-icon fg-tone-badge" data-tone={catTone}>
+                  <Icon name={resolveContainerIconKey(cat.icon)} size={14} />
                 </span>
                 <div class="rule-title-line">
                   <strong>{cat.name}</strong>
@@ -395,10 +404,19 @@
   .probe-surface {
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: var(--radius-md);
     background: var(--surface);
+    box-shadow: var(--shadow-surface);
     overflow: hidden;
+    transition:
+      border-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+
+  .probe-surface:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
   }
 
   .probe-input-row {
@@ -452,8 +470,8 @@
     flex-direction: column;
     gap: 10px;
     padding: 12px 14px;
-    border-top: 1px solid var(--border);
-    background: var(--bg);
+    border-top: 1px solid var(--tone-border, var(--border));
+    background: var(--tone-soft, var(--bg));
   }
 
   .probe-result-head {
@@ -467,14 +485,13 @@
   .probe-match-lead {
     display: flex;
     align-items: flex-start;
-    gap: 8px;
+    gap: 9px;
     min-width: 0;
   }
 
   .probe-match-icon {
-    display: inline-flex;
-    color: var(--accent);
-    margin-top: 2px;
+    width: 28px;
+    height: 28px;
     flex-shrink: 0;
   }
 
@@ -518,18 +535,18 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 2px 6px;
-    border: 1px solid var(--border);
+    padding: 2px 7px;
+    border: 1px solid var(--tone-border, var(--border));
     border-radius: var(--radius-sm);
     background: var(--surface);
-    color: var(--text);
+    color: var(--tone-fg, var(--text));
     font-size: 0.82rem;
-    font-weight: 500;
+    font-weight: 540;
   }
 
   .detail-link:hover {
-    border-color: var(--accent);
-    color: var(--accent);
+    border-color: var(--tone-fg, var(--accent));
+    background: var(--tone-soft, var(--accent-soft));
   }
 
   .inline-tags {
@@ -563,6 +580,7 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     background: var(--surface);
+    box-shadow: var(--shadow-surface);
     overflow: hidden;
   }
 
@@ -595,14 +613,13 @@
   }
 
   .row-icon {
-    display: inline-flex;
-    color: var(--muted);
-    margin-top: 2px;
+    width: 26px;
+    height: 26px;
     flex-shrink: 0;
   }
 
   .rule-body {
-    padding-left: 25px;
+    padding-left: 36px;
     min-width: 0;
   }
 
@@ -643,6 +660,7 @@
 
   .filter-box:focus-within {
     border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
   }
 
   .filter-box input {

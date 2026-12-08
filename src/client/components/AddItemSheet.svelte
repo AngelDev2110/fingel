@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { resolveIconTone } from '../../shared/colors';
   import { resolveContainerIconKey } from '../../shared/icons';
   import { tagCanonicalKey } from '../../shared/presets';
   import { suggestForItemName } from '../../shared/suggest';
@@ -17,13 +18,11 @@
     initialName = '',
     initialContainerId = null,
     onPreviewPhoto,
-    onManageCategories,
   }: {
     open: boolean;
     initialName?: string;
     initialContainerId?: string | null;
     onPreviewPhoto?: (preview: { imageKey: string; title: string; localUrl?: string }) => void;
-    onManageCategories?: () => void;
   } = $props();
 
   let dialogEl: HTMLDialogElement | undefined = $state();
@@ -44,6 +43,10 @@
   let photoStatusText = $state('');
   let submitting = $state(false);
   let keepAdding = $state(false);
+  let categoryOpen = $state(false);
+  let qtyOpen = $state(false);
+  let tagsOpen = $state(false);
+  let photoOpen = $state(false);
   let noteOpen = $state(false);
   let inlineFeedback = $state('');
 
@@ -116,6 +119,10 @@
         photoStatusText = '';
         submitting = false;
         photoPicker?.reset();
+        categoryOpen = false;
+        qtyOpen = false;
+        tagsOpen = false;
+        photoOpen = false;
         noteOpen = false;
         inlineFeedback = '';
       });
@@ -235,14 +242,6 @@
       open = false;
     }
   }
-
-  async function handleManageCategories() {
-    if (dialogEl && dialogEl.open) {
-      await closeDialogAnimated(dialogEl);
-    }
-    open = false;
-    onManageCategories?.();
-  }
 </script>
 
 <dialog
@@ -290,7 +289,10 @@
       </div>
 
       {#if autoSuggestion}
-        <div class="smart-banner" role="status" aria-live="polite">
+        {@const sugTone = autoSuggestion.category
+          ? resolveIconTone(autoSuggestion.category.icon)
+          : 'cobalt'}
+        <div class="smart-banner" data-tone={sugTone} role="status" aria-live="polite">
           <div class="smart-copy">
             <span class="smart-icon">
               <Icon
@@ -329,37 +331,6 @@
         </div>
       {/if}
 
-      {#if store.activeCategories.length > 0}
-        <div class="field cat-section">
-          <div class="cat-header">
-            <span class="field-label">Categoría rápida</span>
-            {#if onManageCategories}
-              <button
-                type="button"
-                class="cat-manage-btn"
-                onclick={() => void handleManageCategories()}
-              >
-                <Icon name="sliders-horizontal" size={13} />
-                <span>Gestionar</span>
-              </button>
-            {/if}
-          </div>
-          <div class="cat-strip" role="group" aria-label="Categorías rápidas">
-            {#each store.activeCategories as cat (cat.id)}
-              <button
-                type="button"
-                class="cat-chip"
-                class:active={selectedCategoryId === cat.id}
-                onclick={() => applyCategory(cat)}
-              >
-                <Icon name={resolveContainerIconKey(cat.icon)} size={14} />
-                <span>{cat.name}</span>
-              </button>
-            {/each}
-          </div>
-        </div>
-      {/if}
-
       <LocationPicker
         bind:selectedId={containerId}
         contextContainerId={store.selectedContainerId !== 'ALL' &&
@@ -379,90 +350,178 @@
         </label>
       {/if}
 
-      <TagInput
-        id="add-item-tag"
-        bind:tags={selectedTags}
-        extraSuggestions={selectedCategory?.defaultTags ?? []}
-      />
+      <div class="optional-toggles" role="group" aria-label="Campos opcionales">
+        {#if store.activeCategories.length > 0}
+          <button
+            type="button"
+            class="opt-toggle"
+            class:active={categoryOpen || selectedCategory !== null}
+            aria-expanded={categoryOpen}
+            onclick={() => (categoryOpen = !categoryOpen)}
+          >
+            <Icon name="layers" size={13} />
+            <span>{selectedCategory ? selectedCategory.name : 'Categoría'}</span>
+          </button>
+        {/if}
 
-      <div class="qty-unit-row">
-        <div class="field">
-          <label for="add-item-qty">Cantidad</label>
-          <div class="stepper-lg">
-            <button
-              type="button"
-              class="step-btn"
-              aria-label="Restar 1"
-              disabled={quantity <= 0}
-              onclick={() => (quantity = Math.max(0, quantity - 1))}
-            >
-              <Icon name="minus" size={16} />
-            </button>
-            <input
-              id="add-item-qty"
-              class="step-input"
-              type="number"
-              min="0"
-              inputmode="numeric"
-              bind:value={quantity}
-            />
-            <button
-              type="button"
-              class="step-btn"
-              aria-label="Sumar 1"
-              onclick={() => (quantity = quantity + 1)}
-            >
-              <Icon name="plus" size={16} />
-            </button>
-          </div>
-        </div>
+        <button
+          type="button"
+          class="opt-toggle"
+          class:active={qtyOpen || quantity !== 1 || Boolean(unit.trim())}
+          aria-expanded={qtyOpen}
+          onclick={() => (qtyOpen = !qtyOpen)}
+        >
+          <Icon name="plus" size={13} />
+          <span>
+            Cantidad{#if quantity !== 1 || unit.trim()}
+              {' '}· {quantity}{unit.trim() ? ` ${unit.trim()}` : ''}{/if}
+          </span>
+        </button>
 
-        <div class="field">
-          <label for="add-item-unit">Unidad</label>
-          <input
-            id="add-item-unit"
-            class="input"
-            type="text"
-            bind:value={unit}
-            placeholder="pzas, m, cajas"
-          />
-        </div>
+        <button
+          type="button"
+          class="opt-toggle"
+          class:active={tagsOpen || selectedTags.length > 0}
+          aria-expanded={tagsOpen}
+          onclick={() => (tagsOpen = !tagsOpen)}
+        >
+          <Icon name="tag" size={13} />
+          <span>
+            Etiquetas{#if selectedTags.length > 0}{' '}· {selectedTags.length}{/if}
+          </span>
+        </button>
+
+        {#if store.mediaEnabled || imageKey}
+          <button
+            type="button"
+            class="opt-toggle"
+            class:active={photoOpen || Boolean(imageKey) || photoUploading}
+            aria-expanded={photoOpen || Boolean(imageKey) || photoUploading}
+            onclick={() => (photoOpen = !photoOpen)}
+          >
+            <Icon name="camera" size={13} />
+            <span>{imageKey ? 'Foto lista' : photoUploading ? 'Subiendo...' : 'Foto'}</span>
+          </button>
+        {/if}
+
+        <button
+          type="button"
+          class="opt-toggle"
+          class:active={noteOpen || Boolean(description.trim())}
+          aria-expanded={noteOpen}
+          onclick={() => (noteOpen = !noteOpen)}
+        >
+          <Icon name="file-text" size={13} />
+          <span>
+            Nota{#if description.trim()}{' '}· 1{/if}
+          </span>
+        </button>
       </div>
 
-      <PhotoPicker
-        bind:this={photoPicker}
-        bind:imageKey
-        bind:uploading={photoUploading}
-        bind:uploadStatusText={photoStatusText}
-        scope="items"
-        onPreview={(src, key) =>
-          onPreviewPhoto?.({
-            imageKey: key,
-            title: name.trim() || 'Vista previa',
-            localUrl: src.startsWith('blob:') ? src : undefined,
-          })}
-      />
-
-      <details class="more-details" bind:open={noteOpen}>
-        <summary class="more-summary">
-          <Icon name={noteOpen ? 'chevron-down' : 'chevron-right'} size={15} />
-          <span>Nota o referencia</span>
-          {#if description.trim()}
-            <span class="details-count">1</span>
-          {/if}
-        </summary>
-
-        <div class="more-body">
-          <div class="field">
-            <label for="add-item-desc" class="sr-only">Nota o referencia</label>
-            <textarea
-              id="add-item-desc"
-              class="textarea"
-              bind:value={description}
-              placeholder="Color, medida o detalle para ubicarlo rápido"></textarea>
+      {#if categoryOpen && store.activeCategories.length > 0}
+        <div class="field">
+          <span class="field-label">Categoría rápida</span>
+          <div class="cat-strip" role="group" aria-label="Categorías rápidas">
+            {#each store.activeCategories as cat (cat.id)}
+              {@const catTone = resolveIconTone(cat.icon)}
+              <button
+                type="button"
+                class="cat-chip"
+                class:active={selectedCategoryId === cat.id}
+                aria-pressed={selectedCategoryId === cat.id}
+                data-tone={catTone}
+                onclick={() => applyCategory(cat)}
+              >
+                <span class="cat-chip-icon">
+                  <Icon name={resolveContainerIconKey(cat.icon)} size={14} />
+                </span>
+                <span>{cat.name}</span>
+              </button>
+            {/each}
           </div>
         </div>
-      </details>
+      {/if}
+
+      {#if tagsOpen}
+        <TagInput
+          id="add-item-tag"
+          bind:tags={selectedTags}
+          extraSuggestions={selectedCategory?.defaultTags ?? []}
+        />
+      {/if}
+
+      {#if qtyOpen}
+        <div class="qty-unit-row">
+          <div class="field">
+            <label for="add-item-qty">Cantidad</label>
+            <div class="stepper-lg">
+              <button
+                type="button"
+                class="step-btn"
+                aria-label="Restar 1"
+                disabled={quantity <= 0}
+                onclick={() => (quantity = Math.max(0, quantity - 1))}
+              >
+                <Icon name="minus" size={16} />
+              </button>
+              <input
+                id="add-item-qty"
+                class="step-input"
+                type="number"
+                min="0"
+                inputmode="numeric"
+                bind:value={quantity}
+              />
+              <button
+                type="button"
+                class="step-btn"
+                aria-label="Sumar 1"
+                onclick={() => (quantity = quantity + 1)}
+              >
+                <Icon name="plus" size={16} />
+              </button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="add-item-unit">Unidad</label>
+            <input
+              id="add-item-unit"
+              class="input"
+              type="text"
+              bind:value={unit}
+              placeholder="pzas, m, cajas"
+            />
+          </div>
+        </div>
+      {/if}
+
+      {#if photoOpen || Boolean(imageKey) || photoUploading}
+        <PhotoPicker
+          bind:this={photoPicker}
+          bind:imageKey
+          bind:uploading={photoUploading}
+          bind:uploadStatusText={photoStatusText}
+          scope="items"
+          onPreview={(src, key) =>
+            onPreviewPhoto?.({
+              imageKey: key,
+              title: name.trim() || 'Vista previa',
+              localUrl: src.startsWith('blob:') ? src : undefined,
+            })}
+        />
+      {/if}
+
+      {#if noteOpen}
+        <div class="field">
+          <label for="add-item-desc">Nota o referencia</label>
+          <textarea
+            id="add-item-desc"
+            class="textarea"
+            bind:value={description}
+            placeholder="Color, medida o detalle para ubicarlo rápido"></textarea>
+        </div>
+      {/if}
 
       {#if inlineFeedback}
         <p class="inline-saved" role="status" aria-live="polite">
@@ -554,9 +613,9 @@
     justify-content: space-between;
     gap: 10px;
     padding: 8px 10px;
-    border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+    border: 1px solid var(--tone-border, var(--border));
     border-radius: var(--radius-sm);
-    background: var(--accent-soft);
+    background: var(--tone-soft, var(--accent-soft));
   }
 
   .smart-copy {
@@ -568,7 +627,7 @@
 
   .smart-icon {
     display: inline-flex;
-    color: var(--accent);
+    color: var(--tone-fg, var(--accent));
     margin-top: 2px;
     flex-shrink: 0;
   }
@@ -599,33 +658,46 @@
     font-size: 0.82rem;
   }
 
-  .cat-header {
+  .optional-toggles {
     display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .opt-toggle {
+    display: inline-flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    gap: 5px;
+    min-height: 34px;
+    padding: 4px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 0.81rem;
+    font-weight: 530;
+    transition:
+      border-color 110ms ease,
+      background-color 110ms ease,
+      color 110ms ease;
+  }
+
+  .opt-toggle:hover {
+    border-color: var(--border-control);
+    color: var(--text);
+  }
+
+  .opt-toggle.active {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
   }
 
   .field-label {
     font-size: 0.82rem;
     font-weight: 600;
     color: var(--muted);
-  }
-
-  .cat-manage-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    border: none;
-    background: transparent;
-    padding: 2px 0;
-    font-size: 0.8rem;
-    font-weight: 500;
-    color: var(--accent);
-  }
-
-  .cat-manage-btn:hover {
-    text-decoration: underline;
   }
 
   .cat-strip {
@@ -655,27 +727,37 @@
   .cat-chip {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     flex-shrink: 0;
     padding: 5px 10px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: var(--surface);
-    color: var(--muted);
+    color: var(--text);
     font-size: 0.82rem;
-    font-weight: 500;
+    font-weight: 520;
     white-space: nowrap;
+    transition:
+      border-color 110ms ease,
+      background-color 110ms ease,
+      color 110ms ease;
+  }
+
+  .cat-chip-icon {
+    display: inline-flex;
+    color: var(--tone-fg, var(--muted));
+    flex-shrink: 0;
   }
 
   .cat-chip:hover {
-    color: var(--text);
-    border-color: var(--border-strong);
+    border-color: var(--tone-border, var(--border-strong));
+    background: var(--tone-soft, var(--surface-elev));
   }
 
   .cat-chip.active {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent);
+    border-color: var(--tone-fg, var(--accent));
+    background: var(--tone-soft, var(--accent-soft));
+    color: var(--tone-fg, var(--accent));
     font-weight: 600;
   }
 
@@ -768,47 +850,6 @@
     margin: 0;
   }
 
-  .more-details {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--bg);
-  }
-
-  .more-summary {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 10px 12px;
-    font-size: 0.88rem;
-    font-weight: 550;
-    color: var(--muted);
-    cursor: pointer;
-    list-style: none;
-    user-select: none;
-  }
-
-  .more-summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .more-summary:hover {
-    color: var(--text);
-  }
-
-  .details-count {
-    margin-left: auto;
-    font-size: 0.78rem;
-    font-variant-numeric: tabular-nums;
-    color: var(--accent);
-  }
-
-  .more-body {
-    padding: 0 12px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
   .inline-saved {
     display: flex;
     align-items: center;
@@ -843,15 +884,12 @@
   }
 
   @media (pointer: coarse), (max-width: 767px) {
-    .cat-chip {
-      min-height: 38px;
+    .opt-toggle,
+    .cat-chip,
+    .smart-apply {
+      min-height: 44px;
       padding: 6px 12px;
       font-size: 0.85rem;
-    }
-
-    .smart-apply {
-      min-height: 38px;
-      padding: 6px 12px;
     }
   }
 </style>
