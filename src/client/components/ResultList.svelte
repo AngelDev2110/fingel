@@ -26,6 +26,7 @@
   let renderLimit = $state(PAGE_SIZE);
   let sentinelEl = $state<HTMLDivElement | null>(null);
   let listEl = $state<HTMLUListElement | null>(null);
+  let confirmDeleteId = $state<string | null>(null);
 
   export function focusFirstResult(): void {
     const first = listEl?.querySelector<HTMLButtonElement>('button.item-name');
@@ -56,7 +57,13 @@
     void store.selectedTag;
     void store.onlyOutOfStock;
     renderLimit = PAGE_SIZE;
+    confirmDeleteId = null;
   });
+
+  async function confirmRowDelete(itemId: string) {
+    confirmDeleteId = null;
+    await store.deleteItem(itemId);
+  }
 
   const displayedItems = $derived(store.visibleItems.slice(0, renderLimit));
   const remainingCount = $derived(Math.max(0, store.visibleItems.length - displayedItems.length));
@@ -288,47 +295,80 @@
         </div>
 
         <div class="item-controls">
-          <div class="qty-block">
+          {#if confirmDeleteId === item.id}
             <div
-              class="qty-stepper"
-              class:zero={isOutOfStock}
+              class="row-confirm-delete"
               role="group"
-              aria-label={`Cantidad de ${item.name}${item.unit ? ` (${item.unit})` : ''}`}
+              aria-label={`Confirmar eliminar ${item.name}`}
             >
-              <button
-                type="button"
-                class="qty-btn"
-                aria-label={`Restar 1 a ${item.name}`}
-                disabled={item.quantity <= 0}
-                onclick={() => void store.adjustQuantity(item.id, -1, { source: 'list' })}
-              >
-                <Icon name="minus" size={14} />
+              <span class="confirm-delete-copy">¿Eliminar?</span>
+              <button type="button" class="btn btn-sm" onclick={() => (confirmDeleteId = null)}>
+                Cancelar
               </button>
-              <span class="qty-val" class:zero={isOutOfStock}>{item.quantity}</span>
               <button
                 type="button"
-                class="qty-btn"
-                aria-label={`Sumar 1 a ${item.name}`}
-                onclick={() => void store.adjustQuantity(item.id, 1, { source: 'list' })}
+                class="btn btn-danger-solid btn-sm"
+                onclick={() => void confirmRowDelete(item.id)}
               >
-                <Icon name="plus" size={14} />
+                <Icon name="trash-2" size={14} />
+                <span>Eliminar</span>
               </button>
             </div>
+          {:else}
+            <div class="qty-block">
+              <div
+                class="qty-stepper"
+                class:zero={isOutOfStock}
+                role="group"
+                aria-label={`Cantidad de ${item.name}${item.unit ? ` (${item.unit})` : ''}`}
+              >
+                <button
+                  type="button"
+                  class="qty-btn"
+                  aria-label={`Restar 1 a ${item.name}`}
+                  disabled={item.quantity <= 0}
+                  onclick={() => void store.adjustQuantity(item.id, -1, { source: 'list' })}
+                >
+                  <Icon name="minus" size={14} />
+                </button>
+                <span class="qty-val" class:zero={isOutOfStock}>{item.quantity}</span>
+                <button
+                  type="button"
+                  class="qty-btn"
+                  aria-label={`Sumar 1 a ${item.name}`}
+                  onclick={() => void store.adjustQuantity(item.id, 1, { source: 'list' })}
+                >
+                  <Icon name="plus" size={14} />
+                </button>
+              </div>
 
-            {#if item.unit}
-              <span class="qty-unit">{item.unit}</span>
-            {/if}
-          </div>
+              {#if item.unit}
+                <span class="qty-unit">{item.unit}</span>
+              {/if}
+            </div>
 
-          <button
-            type="button"
-            class="btn btn-soft btn-sm move-btn"
-            title="Mover a otra ubicación"
-            onclick={() => onMoveItem(item)}
-          >
-            <Icon name="arrow-right-left" size={14} />
-            <span class="move-label">Mover</span>
-          </button>
+            <div class="row-actions">
+              <button
+                type="button"
+                class="btn btn-soft btn-sm move-btn"
+                title="Mover a otra ubicación"
+                onclick={() => onMoveItem(item)}
+              >
+                <Icon name="arrow-right-left" size={14} />
+                <span class="move-label">Mover</span>
+              </button>
+
+              <button
+                type="button"
+                class="btn btn-ghost btn-sm delete-btn"
+                title="Eliminar del inventario"
+                aria-label={`Eliminar ${item.name} del inventario`}
+                onclick={() => (confirmDeleteId = item.id)}
+              >
+                <Icon name="trash-2" size={14} />
+              </button>
+            </div>
+          {/if}
         </div>
       </li>
     {/each}
@@ -428,7 +468,15 @@
   }
 
   .item-row:hover:not(
-      :has(.item-thumb:hover, .loc-link:hover, .tag-btn:hover, .qty-stepper:hover, .move-btn:hover)
+      :has(
+        .item-thumb:hover,
+        .loc-link:hover,
+        .tag-btn:hover,
+        .qty-stepper:hover,
+        .move-btn:hover,
+        .delete-btn:hover,
+        .row-confirm-delete:hover
+      )
     )
     .item-name {
     color: var(--accent);
@@ -787,10 +835,47 @@
     overflow-wrap: anywhere;
   }
 
-  .move-btn {
+  .row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .move-btn,
+  .delete-btn {
     position: relative;
     z-index: 2;
     flex-shrink: 0;
+  }
+
+  .delete-btn {
+    min-width: 34px;
+    padding: 4px 8px;
+    color: var(--muted);
+  }
+
+  .delete-btn:hover {
+    color: var(--danger);
+    background: var(--danger-soft);
+    border-color: var(--danger-border);
+  }
+
+  .row-confirm-delete {
+    position: relative;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .confirm-delete-copy {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--danger);
+    margin-right: 2px;
   }
 
   .btn-sm {
@@ -868,6 +953,11 @@
       min-height: 46px;
       padding: 6px 14px;
       font-size: 0.88rem;
+    }
+
+    .delete-btn {
+      min-width: 46px;
+      padding: 6px 10px;
     }
 
     .loc-link {

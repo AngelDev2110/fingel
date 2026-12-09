@@ -28,6 +28,7 @@
   } = $props();
 
   let dialogEl: HTMLDialogElement | undefined = $state();
+  let confirmDelete = $state(false);
 
   // Always read the latest reactive item from the store so open consultations never go stale
   const liveItem = $derived.by<Item | null>(() => {
@@ -85,11 +86,13 @@
     const current = item;
     if (!dialogEl) return;
     if (current) {
+      confirmDelete = false;
       if (store.detailQuantitySession && store.detailQuantitySession.itemId !== current.id) {
         store.clearDetailQuantitySession();
       }
       if (!dialogEl.open) dialogEl.showModal();
     } else {
+      confirmDelete = false;
       store.clearDetailQuantitySession();
       if (dialogEl.open) {
         void closeDialogAnimated(dialogEl);
@@ -98,12 +101,25 @@
   });
 
   function requestClose() {
+    confirmDelete = false;
     store.clearDetailQuantitySession();
     if (dialogEl) {
       void closeDialogAnimated(dialogEl);
     } else {
       item = null;
     }
+  }
+
+  async function handleDeleteItem() {
+    if (!liveItem) return;
+    const targetId = liveItem.id;
+    confirmDelete = false;
+    store.clearDetailQuantitySession();
+    if (dialogEl) {
+      await closeDialogAnimated(dialogEl);
+    }
+    item = null;
+    await store.deleteItem(targetId);
   }
 
   async function switchToEdit() {
@@ -386,21 +402,51 @@
       </div>
 
       <footer class="dialog-footer detail-footer">
-        <button type="button" class="btn" onclick={requestClose}>
-          <Icon name="x" size={14} />
-          <span>Cerrar</span>
-        </button>
-        {#if onMove}
-          <button type="button" class="btn btn-soft" onclick={() => void switchToMove()}>
-            <Icon name="arrow-right-left" size={14} />
-            <span>Mover</span>
+        {#if confirmDelete}
+          <div class="detail-delete-confirm" role="group" aria-label="Confirmar eliminación">
+            <span class="detail-delete-copy">¿Eliminar del inventario? Podrás deshacerlo.</span>
+            <div class="detail-delete-actions">
+              <button type="button" class="btn" onclick={() => (confirmDelete = false)}>
+                Cancelar
+              </button>
+              <button
+                type="button"
+                class="btn btn-danger-solid"
+                onclick={() => void handleDeleteItem()}
+              >
+                <Icon name="trash-2" size={14} />
+                <span>Sí, eliminar</span>
+              </button>
+            </div>
+          </div>
+        {:else}
+          <button
+            type="button"
+            class="btn btn-danger detail-delete-btn"
+            onclick={() => (confirmDelete = true)}
+          >
+            <Icon name="trash-2" size={14} />
+            <span>Eliminar</span>
           </button>
-        {/if}
-        {#if onEdit}
-          <button type="button" class="btn btn-primary" onclick={() => void switchToEdit()}>
-            <Icon name="pencil" size={14} />
-            <span>Editar</span>
-          </button>
+
+          <div class="detail-footer-main">
+            <button type="button" class="btn" onclick={requestClose}>
+              <Icon name="x" size={14} />
+              <span>Cerrar</span>
+            </button>
+            {#if onMove}
+              <button type="button" class="btn btn-soft" onclick={() => void switchToMove()}>
+                <Icon name="arrow-right-left" size={14} />
+                <span>Mover</span>
+              </button>
+            {/if}
+            {#if onEdit}
+              <button type="button" class="btn btn-primary" onclick={() => void switchToEdit()}>
+                <Icon name="pencil" size={14} />
+                <span>Editar</span>
+              </button>
+            {/if}
+          </div>
         {/if}
       </footer>
     </div>
@@ -427,6 +473,42 @@
 
   .detail-body {
     gap: 16px;
+  }
+
+  .detail-footer {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .detail-footer-main {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: auto;
+  }
+
+  .detail-delete-confirm {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .detail-delete-copy {
+    font-size: 0.85rem;
+    font-weight: 560;
+    color: var(--danger);
+  }
+
+  .detail-delete-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
   }
 
   .detail-body > * {
